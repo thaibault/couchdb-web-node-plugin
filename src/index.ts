@@ -352,6 +352,13 @@ export const loadService = async (state: State): Promise<PluginPromises> => {
         static: {},
         runtime: {}
     }
+    /**
+     * Determines recursively all foreign key properties of given model with
+     * their target model names and property paths.
+     * @param model - Model to analyze.
+     * @param path - Property path leading to given (nested) model.
+     * @returns List of foreign key selectors.
+     */
     const determineForeignKeySelectors = (
         model: Model, path: Array<string> = []
     ): StaticForeignKeys => {
@@ -395,6 +402,13 @@ export const loadService = async (state: State): Promise<PluginPromises> => {
     couchdb.removeDanglingForeignKeys = async () => {
         couchdb.foreignKeys.runtime = {}
 
+        /**
+         * Registers a runtime reference from given document to given target
+         * document.
+         * @param id - Id of the document holding the reference.
+         * @param selector - Dot separated property path of the reference.
+         * @param targetID - Id of the referenced document.
+         */
         const addReference = (
             id: string, selector: string, targetID: string
         ) => {
@@ -527,6 +541,10 @@ export const loadService = async (state: State): Promise<PluginPromises> => {
 
     // region ensure presence of global admin user
     if (configuration.couchdb.ensureAdminPresence) {
+        /**
+         * Creates the configured admin user via the admin configuration api.
+         * @returns Promise resolving to the fetch response.
+         */
         const createAdminUser = () => {
             void log.info(
                 'No admin user available. Automatically creating admin user',
@@ -1321,6 +1339,13 @@ export const postLoadService = async (state: State): Promise<void> => {
     const changesRunnerSemaphore = new Semaphore(
         configuration.numberOfParallelChangesRunner
     )
+    /**
+     * (Re-)Initializes the generic, materialized views and foreign key changes
+     * streams, registers their error and change handlers and triggers the
+     * "couchdbInitializeChangesStream" hook.
+     * @returns Promise resolving when all changes streams have been
+     * initialized.
+     */
     const initialize = async (): Promise<void> => {
         // region generic changes stream
         if (couchdb.changesStream as unknown as boolean)
@@ -1448,6 +1473,14 @@ export const postLoadService = async (state: State): Promise<void> => {
                 )
         }
         // endregion
+        /**
+         * Handles changes stream errors by reinitializing the changes streams
+         * after an increasing waiting time and restarting the database server
+         * when the configured number of retries has been exceeded.
+         * @param error - Changes stream error.
+         * @returns Promise resolving when the changes streams reinitialization
+         * has been triggered.
+         */
         const changesErrorHandler = async (
             error: DatabaseError
         ): Promise<void> => {

@@ -102,6 +102,12 @@ export const authorize = (
     fromJSON?: (value: string) => unknown
 ): true => {
     // region ensure needed environment
+    /**
+     * Throws a database error object of given type.
+     * @param message - Error message.
+     * @param type - Error type.
+     * @param additionalErrorData - Additional data to add to the error object.
+     */
     const throwError = <DataType = Mapping<unknown>>(
         message: string,
         type = 'forbidden',
@@ -146,6 +152,11 @@ export const authorize = (
         throwError('Needed json parser is not available.')
     /// endregion
 
+    /**
+     * Deep copies given data via json serialization and parsing.
+     * @param data - Data to copy.
+     * @returns Copied data.
+     */
     const deepCopy =
         <Type>(data: Type): Type => parseJSON(serializeData(data)) as Type
 
@@ -206,6 +217,11 @@ export const authorize = (
             modelType &&
             Object.prototype.hasOwnProperty.call(modelRolesMapping, modelType)
         ) {
+            /**
+             * Adds the basic read and write roles to given roles.
+             * @param roles - Roles to extend in place.
+             * @returns Given extended roles.
+             */
             const extendWithBasicRoles = <T extends NormalizedRoles>(
                 roles: T
             ): T => {
@@ -232,6 +248,14 @@ export const authorize = (
         } else if (parentRoles.length)
             relevantModelRoles = parentRoles
         // endregion
+        /**
+         * Determines the roles relevant for given property (stored in
+         * "relevantRoles") and checks whether the current user has one of
+         * them.
+         * @param name - Property name.
+         * @param propertyRoles - Property specific roles.
+         * @returns A boolean indicating whether the user is authorized.
+         */
         const checkProperty = (
             name: string, propertyRoles: Mapping<NormalizedRoles> = {}
         ) => {
@@ -404,6 +428,12 @@ export const validateDocumentUpdate = <
     >
 
     // region ensure needed environment
+    /**
+     * Throws a database error object of given type.
+     * @param message - Error message.
+     * @param type - Error type.
+     * @param additionalErrorData - Additional data to add to the error object.
+     */
     const throwError = <DataType = Mapping<unknown>>(
         message: string,
         type = 'forbidden',
@@ -446,6 +476,9 @@ export const validateDocumentUpdate = <
 
     let id = ''
     let revision = ''
+    /**
+     * Updates the current "id" and "revision" from the new document.
+     */
     const setDocumentEnvironment = () => {
         id = Object.prototype.hasOwnProperty.call(newDocument, idName) ?
             newDocument[idName] as string :
@@ -571,11 +604,21 @@ export const validateDocumentUpdate = <
     ]
     // region functions
     /// region generic functions
+    /**
+     * Deep copies given data via json serialization and parsing.
+     * @param data - Data to copy.
+     * @returns Copied data.
+     */
     const deepCopy =
         <Type>(data: Type): Type => parseJSON(serializeData(data)) as Type
 
     const originalNewDocument = deepCopy(newDocument)
 
+    /**
+     * Trims given value if it is a string.
+     * @param value - Value to trim.
+     * @returns Trimmed string or an empty string for non string values.
+     */
     const determineTrimmedString = (value?: null | string): string => {
         if (typeof value === 'string')
             return value.trim()
@@ -583,6 +626,16 @@ export const validateDocumentUpdate = <
         return ''
     }
 
+    /**
+     * Compiles and runs given expression or code with the basic scope extended
+     * by given scope. Throws "compilation", "runtime" or "empty" errors.
+     * @param givenExpression - Expression or code to evaluate.
+     * @param isEvaluation - Indicates whether given code is an expression
+     * whose value should be returned.
+     * @param givenScope - Additional scope to provide.
+     * @returns Object holding the evaluated code, its result and the used
+     * scope.
+     */
     const evaluate = <Type, Scope>(
         givenExpression?: null | string,
         isEvaluation = false,
@@ -665,6 +718,14 @@ export const validateDocumentUpdate = <
         return {code: scope.code, result: undefined, scope}
     }
 
+    /**
+     * Checks whether given file name matches given file type's specified name
+     * or name pattern (or the type name if no file name is specified).
+     * @param typeName - Name of the file type.
+     * @param fileName - File name to check.
+     * @param fileType - File type definition.
+     * @returns A boolean indicating whether given file name matches.
+     */
     const fileNameMatchesModelType = (
         typeName: string,
         fileName: string,
@@ -687,9 +748,24 @@ export const validateDocumentUpdate = <
         return typeName === fileName
     }
 
+    /**
+     * Converts given seconds based timestamp or date string into a date
+     * object.
+     * @param value - Timestamp in seconds or date string.
+     * @returns Corresponding date.
+     */
     const getDateTime = (value: number | string) =>
         typeof value === 'number' ? new Date(value * 1000) : new Date(value)
 
+    /**
+     * Determines the first attachment name starting with given prefix (or the
+     * first attachment name at all if no prefix is given).
+     * @param prefix - File name prefix to search for.
+     * @param attachments - Attachments to search in, defaults to given
+     * document's attachments.
+     * @param document - Document to take attachments from.
+     * @returns Determined file name or "null" if none matches.
+     */
     const getFileNameByPrefix = (
         prefix?: string, attachments?: Attachments, document = newDocument
     ): null | string => {
@@ -709,6 +785,12 @@ export const validateDocumentUpdate = <
         return null
     }
 
+    /**
+     * Normalizes given date representation into a seconds based UTC timestamp
+     * or an ISO 8601 string depending on the configured date time format.
+     * @param value - Date representation to normalize.
+     * @returns Normalized date time value.
+     */
     const normalizeDateTime = (
         value: DateRepresentationType
     ): null | number | string => {
@@ -744,15 +826,38 @@ export const validateDocumentUpdate = <
         return value as null | number | string
     }
 
+    /**
+     * Serializes given value, errors are converted into their string
+     * representation.
+     * @param value - Value to serialize.
+     * @returns Serialized value.
+     */
     const serialize = (value: unknown): string =>
         value instanceof Error ? String(value) : serializeData(value)
     /// endregion
+    /**
+     * Checks whether given property exists with a value other than "null" or
+     * "undefined".
+     * @param name - Property name.
+     * @param document - Document to check.
+     * @returns A boolean indicating whether the property value is defined.
+     */
     const isDefinedPropertyValue = (
         name: keyof ObjectType, document: PartialFullDocumentType = newDocument
     ) =>
         Object.prototype.hasOwnProperty.call(document, name) &&
         ![null, undefined].includes(document[name] as null)
 
+    /**
+     * Determines given property's value from the new document falling back to
+     * the old one.
+     * @param name - Property name.
+     * @param localNewDocument - New document, defaults to the original new
+     * document.
+     * @param localOldDocument - Old document.
+     * @returns Determined value or "null" if neither document has the
+     * property.
+     */
     const getEffectiveValue = (
         name: string,
         localNewDocument: PartialFullDocumentType = originalNewDocument,
@@ -767,6 +872,13 @@ export const validateDocumentUpdate = <
                 localOldDocument[name] :
                 null
 
+    /**
+     * Checks whether an attachment starting with given prefix exists with data
+     * or as stub.
+     * @param namePrefix - File name prefix to search for.
+     * @param document - Document to check.
+     * @returns A boolean indicating whether such an attachment exists.
+     */
     const attachmentWithPrefixExists = (
         namePrefix: string, document = newDocument
     ): boolean => {
@@ -794,6 +906,13 @@ export const validateDocumentUpdate = <
         return false
     }
 
+    /**
+     * Ensures given document has a public and specified model type. Takes over
+     * the old document's type if allowed by the update strategy and maps old
+     * model names to their new ones.
+     * @param localNewDocument - Document to check.
+     * @param localOldDocument - Previous version of the document.
+     */
     const checkModelType = (
         localNewDocument: PartialFullDocumentType,
         localOldDocument: null | PartialFullDocumentType = null
@@ -849,6 +968,20 @@ export const validateDocumentUpdate = <
         // endregion
     }
 
+    /**
+     * Validates given (nested) document against given model specification and
+     * applies all configured hooks.
+     * @param localNewDocument - Document to check.
+     * @param localOldDocument - Previous version of the document.
+     * @param modelName - Name of the model to check against.
+     * @param model - Model specification.
+     * @param parentNames - Property names leading to given nested document.
+     * @param updateStrategy - Update strategy to use.
+     * @param ignoreIfNoOldDocument - Indicates whether the update should be
+     * ignored if no old document exists.
+     * @returns Object holding the checked document and the path of its first
+     * change.
+     */
     const checkDocument = (
         localNewDocument: PartialFullDocumentType = newDocument,
         localOldDocument: null | PartialFullDocumentType = null,
@@ -904,6 +1037,15 @@ export const validateDocumentUpdate = <
         )
             additionalPropertyDefinition = model[specialNames.additional]
         // region document specific functions
+        /**
+         * Evaluates given property's constraint hooks of given types and
+         * throws if any of them is not satisfied.
+         * @param newValue - New property value.
+         * @param name - Property name.
+         * @param propertyDefinition - Property specification.
+         * @param oldValue - Old property value.
+         * @param types - Constraint types to check.
+         */
         const checkPropertyConstraints = <Type extends PropertyValue>(
             newValue: Type,
             name: string,
@@ -1036,6 +1178,16 @@ export const validateDocumentUpdate = <
                     }
                 }
         }
+        /**
+         * Checks given property value against its specified types, ranges,
+         * selections, patterns and constraints.
+         * @param newValue - New property value.
+         * @param name - Property name.
+         * @param propertyDefinition - Property specification.
+         * @param oldValue - Old property value.
+         * @returns Object holding the (normalized) new value and the path of
+         * its first change.
+         */
         const checkPropertyContent = <Type extends PropertyValue>(
             newValue: Type,
             name: string,
@@ -1375,6 +1527,19 @@ export const validateDocumentUpdate = <
 
             return {newValue, changedPath}
         }
+        /**
+         * Checks given property's writable, mutable and nullable constraints
+         * and removes unchanged or nulled values from the new document if
+         * appropriate.
+         * @param propertyDefinition - Property specification.
+         * @param newDocument - Document to check.
+         * @param oldDocument - Previous version of the document.
+         * @param name - Property name.
+         * @param pathDescription - Description of the property path for error
+         * messages.
+         * @returns A boolean indicating whether the property is already fully
+         * handled and needs no further checks.
+         */
         const checkPropertyWriteableMutableNullable = <
             Type extends PropertyValue
         >(
@@ -1470,6 +1635,16 @@ export const validateDocumentUpdate = <
             return false
         }
         /// region create hook
+        /**
+         * Runs given property's create hooks if the property is newly created
+         * and sets their (defined) results as property value.
+         * @param propertyDefinition - Property specification.
+         * @param newDocument - Document to update.
+         * @param oldDocument - Previous version of the document.
+         * @param name - Property or attachment name.
+         * @param attachmentsTarget - Attachments to write results to instead
+         * of the document.
+         */
         const runCreatePropertyHook = <Type extends PropertyValue>(
             propertyDefinition: PropertyDefinition<Type, AdditionalDefinition>,
             newDocument: PartialFullDocumentType,
@@ -1595,6 +1770,17 @@ export const validateDocumentUpdate = <
         }
         /// endregion
         /// region update hook
+        /**
+         * Trims and nullifies empty property values as configured and runs
+         * given property's update hooks setting their results as property
+         * value.
+         * @param propertyDefinition - Property specification.
+         * @param newDocument - Document to update.
+         * @param oldDocument - Previous version of the document.
+         * @param name - Property or attachment name.
+         * @param attachmentsTarget - Attachments to write results to instead
+         * of the document.
+         */
         const runUpdatePropertyHook = <Type extends PropertyValue>(
             propertyDefinition: PropertyDefinition<Type, AdditionalDefinition>,
             newDocument: PartialFullDocumentType,

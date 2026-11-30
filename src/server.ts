@@ -263,6 +263,14 @@ export const initializeExpress = async (
         }
     )
     // routes/changes
+    /**
+     * Middleware wrapping the database's changes method for the current
+     * request to remove documents (and add an authorization error instead) the
+     * current user is not allowed to read.
+     * @param givenRequest - Incoming request.
+     * @param _response - Unused response.
+     * @param next - Callback to run the next middleware.
+     */
     const authorizedChanges = ((
         givenRequest: IncomingHTTPMessage,
         _response: HTTP1ServerResponse,
@@ -299,6 +307,11 @@ export const initializeExpress = async (
         const modelRolesMapping =
             determineModelRolesMapping(configuration.model)
 
+        /**
+         * Authorizes reading given changed document for the current user.
+         * @param document - Changed document.
+         * @returns "true" if authorized, throws otherwise.
+         */
         const authorizeChange = (document: ChangesResponseChange['doc']) =>
             authorize(
                 document as Document,

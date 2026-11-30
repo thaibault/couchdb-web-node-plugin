@@ -432,6 +432,12 @@ describe('crud', (): void => {
                 sub: {test2References: [test2ID, test2ID2]}
             })
 
+            /**
+             * Waits until given getter's value has not changed during two
+             * consecutive checks.
+             * @param getter - Function returning the value to observe.
+             * @returns Promise resolving when the value has stabilized.
+             */
             const waitForStabilization = async (getter: () => unknown) => {
                 let maySetteled = false
                 /*

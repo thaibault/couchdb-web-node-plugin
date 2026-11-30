@@ -247,6 +247,12 @@ describe('databaseHelper', () => {
                 ],
                 string
             ]
+        /**
+         * Runs given validation test expecting an error matching the given
+         * error pattern (or the given result if no error is specified).
+         * @param givenTest - Test parameters, optional model configuration and
+         * expected error or result.
+         */
         const forbiddenTester = (...givenTest: ForbiddenTest): void => {
             const test = givenTest as NormalizedForbiddenTest
             if (givenTest.length < 3)
@@ -1998,6 +2004,13 @@ describe('databaseHelper', () => {
                 replace: ReturnType<typeof validateDocumentUpdate>
             }
         ]
+        /**
+         * Runs given validation test expecting the result specified for the
+         * current update strategy.
+         * @param parameters - Validation function parameters.
+         * @param givenModelConfiguration - Model configuration to apply.
+         * @param expected - Expected results per update strategy.
+         */
         const allowedTester = (
             parameters: AllowedTest[0],
             givenModelConfiguration: AllowedTest[1],
@@ -2032,6 +2045,12 @@ describe('databaseHelper', () => {
                 models
             )).toStrictEqual(expected[updateStrategy])
         }
+        /**
+         * Supports delta debugging by reducing given tests to the one marked
+         * with "only" or the ones before the one marked with "skip".
+         * @param tests - Tests to adapt.
+         * @returns Adapted tests.
+         */
         const adaptTests = (tests: Array<AllowedTest>): Array<AllowedTest> =>
             /*
                 Provides test only or skip all tests except specified one to

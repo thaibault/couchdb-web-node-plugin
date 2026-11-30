@@ -143,9 +143,19 @@ describe('index', (): void => {
             class Connector {
                 closed = false
                 name: string
+                /**
+                 * Derives the connector's database name from given url.
+                 * @param url - Database url.
+                 */
                 constructor(url: string) {
                     this.name = url.substring(url.lastIndexOf('/') + 1)
                 }
+                /**
+                 * Records given call.
+                 * @param call - Call description.
+                 * @returns Promise rejecting if the connection is closed and
+                 * resolving otherwise.
+                 */
                 record(call: string): Promise<void> {
                     calls.push(`${this.name}.${call}`)
 
@@ -153,27 +163,52 @@ describe('index', (): void => {
                         Promise.reject(new Error('database is closed')) :
                         Promise.resolve()
                 }
+                /**
+                 * Mocks listing all documents.
+                 * @returns Promise resolving to an empty result.
+                 */
                 allDocs(): Promise<unknown> {
                     return this.record('allDocs').then(() => ({rows: []}))
                 }
+                /**
+                 * Records closing the connection and marks it as closed.
+                 * @returns Promise resolving when closed.
+                 */
                 close(): Promise<void> {
                     calls.push(`${this.name}.close`)
                     this.closed = true
 
                     return Promise.resolve()
                 }
+                /**
+                 * Mocks retrieving a document which is never found.
+                 * @param id - Document id.
+                 * @returns Promise rejecting with a "not_found" error.
+                 */
                 get(id: string): Promise<unknown> {
                     return this.record(`get:${id}`).then(() => {
                         // eslint-disable-next-line no-throw-literal
                         throw {name: 'not_found'}
                     })
                 }
+                /**
+                 * Mocks storing given document.
+                 * @param properties - Document to store.
+                 * @param properties._id - Document id.
+                 * @returns Promise resolving to a success response.
+                 */
                 put({_id: id}: {_id: string}): Promise<unknown> {
                     return this.record(`put:${id}`).then(() => ({ok: true}))
                 }
+                /**
+                 * Mocks the plugin installation.
+                 */
                 installCouchDBWebNodePlugin(): void {
                     // Nothing to install.
                 }
+                /**
+                 * Mocks the max listeners configuration.
+                 */
                 setMaxListeners(): void {
                     // Nothing to configure.
                 }

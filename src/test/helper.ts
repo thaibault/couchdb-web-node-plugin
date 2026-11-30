@@ -208,24 +208,48 @@ describe('helper', (): void => {
         let allDocsError: unknown = null
         class Connector {
             parameters: Array<unknown>
+            /**
+             * Stores given connector parameters.
+             * @param parameters - Connector parameters.
+             */
             constructor(...parameters: Array<unknown>) {
                 this.parameters = parameters
             }
+            /**
+             * Mocks listing all documents.
+             * @returns Promise rejecting with the configured error or
+             * resolving to an empty result.
+             */
             allDocs(): Promise<unknown> {
                 return allDocsError ?
                     Promise.reject(allDocsError) :
                     Promise.resolve({rows: []})
             }
+            /**
+             * Records the plugin installation call.
+             * @param description - Plugin description.
+             */
             installCouchDBWebNodePlugin(description: string): void {
                 calls.push(`installCouchDBWebNodePlugin:${description}`)
             }
+            /**
+             * Records the validation methods installation call.
+             */
             installValidationMethods(): void {
                 calls.push('installValidationMethods')
             }
+            /**
+             * Records the max listeners configuration call.
+             */
             setMaxListeners(): void {
                 calls.push('setMaxListeners')
             }
         }
+        /**
+         * Creates a services object holding the mocked connector.
+         * @param server - Server service to provide.
+         * @returns Services object.
+         */
         const getServices = (server: Mapping<unknown> = {}): Services =>
             ({couchdb: {connector: Connector, server}}) as
                 unknown as
@@ -506,6 +530,13 @@ describe('helper', (): void => {
             replies = []
         })
 
+        /**
+         * Creates the intercepting fetch function for given interceptor
+         * configuration.
+         * @param interceptorConfiguration - Fetch interceptor configuration.
+         * @param abortControllerStack - Stack of abort controllers to use.
+         * @returns Fetch function.
+         */
         const getFetch = (
             interceptorConfiguration: Partial<
                 ConnectorConfiguration['fetchInterceptor']

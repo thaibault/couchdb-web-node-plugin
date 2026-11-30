@@ -294,6 +294,14 @@ export const getPouchDBPlugin = (configuration: CoreConfiguration) => {
     }}
 }
 // region utility functions
+/**
+ * Deletes all generic indexes which do not correspond to a currently specified
+ * model and indexable property anymore.
+ * @param connection - Database connection.
+ * @param models - Model specifications.
+ * @param modelConfiguration - Model configuration.
+ * @returns Promise resolving when all deprecated indexes have been deleted.
+ */
 export const removeDeprecatedIndexes = async (
     connection: Connection<object>,
     models: Models,
@@ -332,8 +340,8 @@ export const removeDeprecatedIndexes = async (
  * Converts internal declarative database connector configuration object
  * into a database compatible one.
  * @param configuration - Connector configuration object.
- * @param abortControllerStack - Stack to put abort signals to. They will be
- * shifted and used for fetch calls.
+ * @param abortControllerStack - Stack to put abort controllers to. Each fetch
+ * call pops the most recently added controller and uses its signal.
  * @returns Database compatible configuration object.
  */
 export const getConnectorOptions = (
@@ -344,6 +352,13 @@ export const getConnectorOptions = (
         NOTE: We convert given fetch options into a fetch function wrapper
         which is than accepted by pouchdb's api.
     */
+    /**
+     * Merges given fetch options into the configured ones. If the abort
+     * controller stack isn't empty, its last controller is removed from it
+     * and its signal attached.
+     * @param options - Fetch options to merge.
+     * @returns Merged fetch options.
+     */
     const getOptions = (options: RequestInit = {}) => {
         options = extend(true, copy(configuration.fetch), options)
 
