@@ -25,15 +25,12 @@ import type {
     CheckedDocumentResult,
     CheckedPropertyResult,
     CommonScope,
-    CompilationErrorData,
     Constraint,
     ConstraintKey,
     DatabaseError,
     DateRepresentationType,
     Document,
     DocumentContent,
-    EmptyEvaluationErrorData,
-    Evaluate,
     EvaluationError,
     EvaluationErrorData,
     EvaluationResult,
@@ -44,7 +41,6 @@ import type {
     PartialFullDocument,
     PropertyScope,
     PropertyDefinition,
-    RuntimeErrorData,
     SecuritySettings,
     SelectionOption,
     SpecialPropertyNames,
@@ -60,6 +56,14 @@ import {authorize} from './databaseHelperParts/authorize'
 import {
     determineJSONEnvironment, throwError
 } from './databaseHelperParts/environment'
+import {
+    createGenericHelpers,
+    determineTrimmedString,
+    evaluate as evaluateExpression,
+    fileNameMatchesModelType,
+    getDateTime,
+    normalizeDateTime
+} from './databaseHelperParts/generic'
 // endregion
 export {authorize}
 /**
@@ -259,17 +263,21 @@ export const validateDocumentUpdate = <
     /// region generic functions
     const originalNewDocument = deepCopy(newDocument)
 
-    /**
-     * Trims given value if it is a string.
-     * @param value - Value to trim.
-     * @returns Trimmed string or an empty string for non string values.
-     */
-    const determineTrimmedString = (value?: null | string): string => {
-        if (typeof value === 'string')
-            return value.trim()
-
-        return ''
-    }
+    const {
+        attachmentWithPrefixExists,
+        getEffectiveValue,
+        getFileNameByPrefix,
+        isDefinedPropertyValue,
+        serialize
+    } = createGenericHelpers<
+        ObjectType, AttachmentType, AdditionalPropertiesType
+    >({
+        newDocument,
+        originalNewDocument,
+        oldDocument,
+        serializeData,
+        specialNames
+    })
 
     /**
      * Compiles and runs given expression or code with the basic scope extended
@@ -295,261 +303,15 @@ export const validateDocumentUpdate = <
         typeof BASIC_SCOPE &
         {code: string} &
         Scope
-    > => {
-        type CurrentScope =
-            typeof BASIC_SCOPE & {code: string} & Scope & {scope: CurrentScope}
-        const scope = {...BASIC_SCOPE, code: '', ...givenScope} as CurrentScope
-        scope.scope = scope
-
-        const expression = determineTrimmedString(givenExpression)
-        if (expression) {
-            const code = (isEvaluation ? 'return ' : '') + expression
-            // region determine scope
-            scope.code = code
-            const scopeNames: Array<string> = Object.keys(scope)
-            // endregion
-            // region compile
-            let templateFunction:(
-                Evaluate<Type | undefined, Array<unknown>> | undefined
+    > =>
+            evaluateExpression<Type, Scope, typeof BASIC_SCOPE>(
+                BASIC_SCOPE,
+                serialize,
+                givenExpression,
+                isEvaluation,
+                givenScope
             )
-
-            try {
-                /* eslint-disable @typescript-eslint/no-implied-eval */
-                templateFunction = new Function(...scopeNames, code) as
-                    Evaluate<Type | undefined, Array<unknown>>
-                /* eslint-enable @typescript-eslint/no-implied-eval */
-            } catch (error) {
-                throwError<CompilationErrorData<CurrentScope>>(
-                    serialize(error),
-                    'compilation',
-                    {code, error, scope}
-                )
-            }
-            // endregion
-            // region run
-            const result: EvaluationResult<
-                ObjectType,
-                Type | undefined,
-                PropertyName,
-                AttachmentType,
-                AdditionalDefinition,
-                AdditionalPropertiesType,
-                CurrentScope
-            > = {code, result: undefined, scope}
-
-            try {
-                // @ts-expect-error "templateFunction" can be not defined.
-                result.result = templateFunction(
-                    ...scopeNames.map((name: string): unknown =>
-                        scope[name as keyof typeof scope]
-                    )
-                )
-            } catch (error) {
-                throwError<RuntimeErrorData<CurrentScope>>(
-                    serialize(error),
-                    'runtime',
-                    {code, error: error as Error, scope}
-                )
-            }
-
-            return result
-            // endregion
-        }
-
-        throwError<EmptyEvaluationErrorData>(
-            'No expression to evaluate provided.', 'empty'
-        )
-
-        return {code: scope.code, result: undefined, scope}
-    }
-
-    /**
-     * Checks whether given file name matches given file type's specified name
-     * or name pattern (or the type name if no file name is specified).
-     * @param typeName - Name of the file type.
-     * @param fileName - File name to check.
-     * @param fileType - File type definition.
-     * @returns A boolean indicating whether given file name matches.
-     */
-    const fileNameMatchesModelType = (
-        typeName: string,
-        fileName: string,
-        fileType: FileDefinition<
-            AttachmentType, AdditionalDefinition
-        >
-    ): boolean => {
-        if (fileType.fileName) {
-            if (fileType.fileName.value)
-                return fileType.fileName.value === fileName
-
-            if (fileType.fileName.pattern)
-                return ([] as Array<RegExp | string>)
-                    .concat(fileType.fileName.pattern)
-                    .some((pattern) =>
-                        new RegExp(pattern).test(fileName)
-                    )
-        }
-
-        return typeName === fileName
-    }
-
-    /**
-     * Converts given seconds based timestamp or date string into a date
-     * object.
-     * @param value - Timestamp in seconds or date string.
-     * @returns Corresponding date.
-     */
-    const getDateTime = (value: number | string) =>
-        typeof value === 'number' ? new Date(value * 1000) : new Date(value)
-
-    /**
-     * Determines the first attachment name starting with given prefix (or the
-     * first attachment name at all if no prefix is given).
-     * @param prefix - File name prefix to search for.
-     * @param attachments - Attachments to search in, defaults to given
-     * document's attachments.
-     * @param document - Document to take attachments from.
-     * @returns Determined file name or "null" if none matches.
-     */
-    const getFileNameByPrefix = (
-        prefix?: string, attachments?: Attachments, document = newDocument
-    ): null | string => {
-        if (!attachments)
-            attachments = document[specialNames.attachment] as Attachments
-
-        if (prefix) {
-            for (const name of Object.keys(attachments))
-                if (name.startsWith(prefix))
-                    return name
-        } else {
-            const keys: Array<string> = Object.keys(attachments)
-            if (keys.length)
-                return keys[0]
-        }
-
-        return null
-    }
-
-    /**
-     * Normalizes given date representation into a seconds based UTC timestamp
-     * or an ISO 8601 string depending on the configured date time format.
-     * @param value - Date representation to normalize.
-     * @returns Normalized date time value.
-     */
-    const normalizeDateTime = (
-        value: DateRepresentationType
-    ): null | number | string => {
-        if (saveDateTimeAsNumber) {
-            if (value !== null && typeof value !== 'number') {
-                value = new Date(value)
-                value =
-                    Date.UTC(
-                        value.getUTCFullYear(),
-                        value.getUTCMonth(),
-                        value.getUTCDate(),
-                        value.getUTCHours(),
-                        value.getUTCMinutes(),
-                        value.getUTCSeconds(),
-                        value.getUTCMilliseconds()
-                    ) /
-                    1000
-            }
-        } else if (value !== null) {
-            value = new Date(
-                typeof value === 'number' && !isNaN(value) ?
-                    value * 1000 :
-                    value
-            )
-            try {
-                // Use ISO 8601 format to save date as string.
-                value = value.toISOString()
-            } catch {
-                // Ignore exception.
-            }
-        }
-
-        return value as null | number | string
-    }
-
-    /**
-     * Serializes given value, errors are converted into their string
-     * representation.
-     * @param value - Value to serialize.
-     * @returns Serialized value.
-     */
-    const serialize = (value: unknown): string =>
-        value instanceof Error ? String(value) : serializeData(value)
     /// endregion
-    /**
-     * Checks whether given property exists with a value other than "null" or
-     * "undefined".
-     * @param name - Property name.
-     * @param document - Document to check.
-     * @returns A boolean indicating whether the property value is defined.
-     */
-    const isDefinedPropertyValue = (
-        name: keyof ObjectType, document: PartialFullDocumentType = newDocument
-    ) =>
-        Object.prototype.hasOwnProperty.call(document, name) &&
-        ![null, undefined].includes(document[name] as null)
-
-    /**
-     * Determines given property's value from the new document falling back to
-     * the old one.
-     * @param name - Property name.
-     * @param localNewDocument - New document, defaults to the original new
-     * document.
-     * @param localOldDocument - Old document.
-     * @returns Determined value or "null" if neither document has the
-     * property.
-     */
-    const getEffectiveValue = (
-        name: string,
-        localNewDocument: PartialFullDocumentType = originalNewDocument,
-        localOldDocument: null | PartialFullDocumentType = oldDocument
-    ) =>
-        Object.prototype.hasOwnProperty.call(localNewDocument, name) ?
-            localNewDocument[name] :
-            (
-                localOldDocument &&
-                Object.prototype.hasOwnProperty.call(localOldDocument, name)
-            ) ?
-                localOldDocument[name] :
-                null
-
-    /**
-     * Checks whether an attachment starting with given prefix exists with data
-     * or as stub.
-     * @param namePrefix - File name prefix to search for.
-     * @param document - Document to check.
-     * @returns A boolean indicating whether such an attachment exists.
-     */
-    const attachmentWithPrefixExists = (
-        namePrefix: string, document = newDocument
-    ): boolean => {
-        if (Object.prototype.hasOwnProperty.call(
-            document, specialNames.attachment
-        )) {
-            const attachments =
-                document[specialNames.attachment] as Attachments
-            const name: null | string = getFileNameByPrefix(namePrefix)
-
-            if (name) {
-                const attachment = attachments[name]
-
-                return (
-                    Object.prototype.hasOwnProperty.call(attachment, 'stub') &&
-                    (attachment as Partial<StubAttachment>).stub ||
-                    Object.prototype.hasOwnProperty.call(attachment, 'data') &&
-                    ![null, undefined].includes(
-                        (attachment as FullAttachment).data as unknown as null
-                    )
-                )
-            }
-        }
-
-        return false
-    }
 
     /**
      * Ensures given document has a public and specified model type. Takes over
@@ -925,7 +687,8 @@ export const validateDocumentUpdate = <
                     const initialNewValue: unknown = newValue
 
                     newValue = normalizeDateTime(
-                        newValue as DateRepresentationType
+                        newValue as DateRepresentationType,
+                        saveDateTimeAsNumber
                     ) as Type
 
                     if (
@@ -1110,8 +873,10 @@ export const validateDocumentUpdate = <
 
                 if (propertyDefinition.type === 'DateTime')
                     selection =
-                        (selection as Array<Date | null | number | string>)
-                            .map(normalizeDateTime)
+                        (selection as Array<DateRepresentationType>)
+                            .map((value) => normalizeDateTime(
+                                value, saveDateTimeAsNumber
+                            ))
 
                 if (!selection.includes(newValue))
                     throwError(
