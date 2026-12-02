@@ -78,6 +78,7 @@ import {
     getConnectorOptions,
     getEffectiveURL, getPouchDBPlugin,
     initializeConnection,
+    isMatchingPassword,
     log,
     mayStripRepresentation,
     removeDeprecatedIndexes,
@@ -640,42 +641,102 @@ export const loadService = async (state: State): Promise<PluginPromises> => {
         ) as Connection
 
         try {
-            for (const {name, password, roles} of configuration.couchdb.users)
-                try {
-                    await userDatabaseConnection.get(
-                        `org.couchdb.user:${name}`
+            for (const {name, password, roles} of configuration.couchdb.users) {
+                /*
+                    NOTE: A user without password can't log in and would
+                    prevent a later configured password from being applied.
+                */
+                if (!password) {
+                    void log.warn(
+                        `Database user "${name}" has no password configured`,
+                        'and will neither be created nor updated.'
                     )
-                } catch (error) {
-                    if ((error as {name: string}).name === 'not_found') {
-                        void log.info(
-                            `Create missing database user "${name}".`
-                        )
 
-                        try {
-                            await userDatabaseConnection.put({
-                                [
-                                configuration.couchdb.model.property.name
-                                    .special.id
-                                ]: `org.couchdb.user:${name}`,
-                                name,
-                                password,
-                                roles,
-                                type: 'user'
-                            })
-                        } catch (error) {
-                            throw new Error(
-                                `Couldn't create missing user "${name}": ` +
-                                represent(error),
-                                {cause: error}
-                            )
-                        }
-                    } else
+                    continue
+                }
+
+                const id = `org.couchdb.user:${name}`
+
+                let userDocument: (
+                    PouchDB.Core.ExistingDocument<
+                        Parameters<typeof isMatchingPassword>[0] &
+                        {roles?: unknown}
+                    > | null
+                )
+                try {
+                    userDocument = await userDatabaseConnection.get(id)
+                } catch (error) {
+                    if ((error as {name: string}).name !== 'not_found')
                         throw new Error(
                             `Couldn't check for presence of user "${name}": ` +
                             represent(error),
                             {cause: error}
                         )
+
+                    userDocument = null
                 }
+
+                if (userDocument) {
+                    const updates: Mapping<unknown> = {}
+                    if (!await isMatchingPassword(userDocument, password))
+                        updates.password = password
+                    /*
+                        NOTE: Configured roles are authoritative so roles
+                        added manually get removed.
+                    */
+                    const storedRoles = Array.isArray(userDocument.roles) ?
+                        (userDocument.roles as Array<string>) :
+                        []
+                    if (
+                        [...storedRoles].sort().join('\n') !==
+                        [...roles].sort().join('\n')
+                    )
+                        updates.roles = roles
+
+                    const updatedProperties = Object.keys(updates)
+                    const description = updatedProperties.join(' and ')
+                    if (updatedProperties.length === 0)
+                        continue
+
+                    void log.info(
+                        `Update ${description} of`,
+                        `database user "${name}".`
+                    )
+
+                    try {
+                        await userDatabaseConnection.put({
+                            ...userDocument, ...updates
+                        })
+                    } catch (error) {
+                        throw new Error(
+                            `Couldn't update ${description} of user` +
+                            ` "${name}": ${represent(error)}`,
+                            {cause: error}
+                        )
+                    }
+
+                    continue
+                }
+
+                void log.info(`Create missing database user "${name}".`)
+
+                try {
+                    await userDatabaseConnection.put({
+                        [configuration.couchdb.model.property.name.special.id]:
+                            id,
+                        name,
+                        password,
+                        roles,
+                        type: 'user'
+                    })
+                } catch (error) {
+                    throw new Error(
+                        `Couldn't create missing user "${name}": ` +
+                        represent(error),
+                        {cause: error}
+                    )
+                }
+            }
         } finally {
             await waitWithTimeout(
                 userDatabaseConnection.close(),

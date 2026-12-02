@@ -18,6 +18,8 @@ import type {
     Configuration, Model, Models, ServicePromises, Services, State
 } from '../type'
 
+import type {Mapping} from 'clientnode'
+
 import {copy} from 'clientnode'
 import {pluginAPI} from 'web-node'
 import webNodePackageConfiguration from 'web-node/package.json'
@@ -119,12 +121,15 @@ describe('index', (): void => {
          * @param entities - Models to check.
          * @param users - Database users to ensure presence for.
          * @param calls - Optional list to record connector calls into.
+         * @param existingDocuments - Documents the mocked connector returns
+         * by id.
          * @returns Promise resolving or rejecting like "loadService".
          */
         const loadWithModels = (
             entities: Models,
             users: Configuration['couchdb']['users'] = [],
-            calls: Array<string> = []
+            calls: Array<string> = [],
+            existingDocuments: Mapping<object> = {}
         ): Promise<unknown> => {
             const localConfiguration = copy(configuration)
             const config = localConfiguration.couchdb
@@ -181,13 +186,23 @@ describe('index', (): void => {
                     return Promise.resolve()
                 }
                 /**
-                 * Mocks retrieving a document which is never found.
+                 * Mocks retrieving a document from given existing ones.
                  * @param id - Document id.
-                 * @returns Promise rejecting with a "not_found" error.
+                 * @returns Promise resolving to the existing document or
+                 * rejecting with a "not_found" error.
                  */
                 get(id: string): Promise<unknown> {
                     return this.record(`get:${id}`).then(() => {
-                        // eslint-disable-next-line no-throw-literal
+                        if (Object.prototype.hasOwnProperty.call(
+                            existingDocuments, id
+                        ))
+                            return existingDocuments[id]
+
+                        // NOTE: Mimics PouchDB's plain error object.
+                        /* eslint-disable-next-line
+                            no-throw-literal,
+                            @typescript-eslint/only-throw-error
+                        */
                         throw {name: 'not_found'}
                     })
                 }
@@ -232,7 +247,10 @@ describe('index', (): void => {
             expect(loadWithModels({
                 InvalidConstraintModel: invalidConstraintModel
             })).rejects.toThrow(
-                /^Specified constraint description "\+" for model "InvalidConstraintModel" doesn't compile: /
+                new RegExp(
+                    '^Specified constraint description "\\+" for model ' +
+                    '"InvalidConstraintModel" doesn\'t compile: '
+                )
             )
         )
         test('invalid property constraint description', (): Promise<void> =>
@@ -241,7 +259,11 @@ describe('index', (): void => {
                     description: 'return +', evaluation: 'return true'
                 }}
             } as unknown as Model})).rejects.toThrow(
-                /^Specified constraint description "return \+" for model "InvalidConstraintModel" in property "a" as "constraintExecution" doesn't compile: /
+                new RegExp(
+                    '^Specified constraint description "return \\+" for ' +
+                    'model "InvalidConstraintModel" in property "a" as ' +
+                    '"constraintExecution" doesn\'t compile: '
+                )
             )
         )
         test('ensure presence of multiple users', async (
@@ -264,6 +286,65 @@ describe('index', (): void => {
                     '_users.put:org.couchdb.user:a',
                     '_users.get:org.couchdb.user:b',
                     '_users.put:org.couchdb.user:b',
+                    '_users.close'
+                ])
+        })
+        test('ensure matching passwords and roles of present users', async (
+        ): Promise<void> => {
+            const calls: Array<string> = []
+            const storedCredentials = {
+                derived_key: '42ae3fca566a7f38dfe9f3090a5d741ead5e9ec0',
+                iterations: 10,
+                password_scheme: 'pbkdf2',
+                salt: 'salt2'
+            }
+
+            await expect(loadWithModels(
+                {InvalidConstraintModel: invalidConstraintModel},
+                [
+                    // Matching password and roles: nothing to do.
+                    {name: 'a', password: 'secret', roles: ['x', 'y']},
+                    // Mismatching password: update.
+                    {name: 'b', password: 'other', roles: []},
+                    // No stored credentials: update.
+                    {name: 'c', password: 'secret', roles: []},
+                    // No configured password: neither create nor update.
+                    {name: 'd', password: '', roles: []},
+                    {name: 'e', password: '', roles: []},
+                    // Mismatching roles: update.
+                    {name: 'f', password: 'secret', roles: ['x']}
+                ],
+                calls,
+                {
+                    'org.couchdb.user:a': {
+                        _id: 'org.couchdb.user:a',
+                        ...storedCredentials,
+                        roles: ['y', 'x']
+                    },
+                    'org.couchdb.user:b': {
+                        _id: 'org.couchdb.user:b',
+                        ...storedCredentials,
+                        roles: []
+                    },
+                    'org.couchdb.user:c': {_id: 'org.couchdb.user:c'},
+                    'org.couchdb.user:d': {_id: 'org.couchdb.user:d'},
+                    'org.couchdb.user:f': {
+                        _id: 'org.couchdb.user:f',
+                        ...storedCredentials,
+                        roles: ['x', 'manual']
+                    }
+                }
+            )).rejects.toThrow(/^Specified constraint description /)
+
+            expect(calls.filter((call) => call.startsWith('_users.')))
+                .toStrictEqual([
+                    '_users.get:org.couchdb.user:a',
+                    '_users.get:org.couchdb.user:b',
+                    '_users.put:org.couchdb.user:b',
+                    '_users.get:org.couchdb.user:c',
+                    '_users.put:org.couchdb.user:c',
+                    '_users.get:org.couchdb.user:f',
+                    '_users.put:org.couchdb.user:f',
                     '_users.close'
                 ])
         })

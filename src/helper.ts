@@ -57,6 +57,7 @@ import {
     represent,
     timeout
 } from 'clientnode'
+import {createHash, pbkdf2, timingSafeEqual} from 'crypto'
 import {lastValueFrom, map, retry, timer} from 'rxjs'
 import {fromFetch} from 'rxjs/fetch'
 
@@ -636,6 +637,86 @@ export const initializeConnection = async (
         }
     // endregion
     return services
+}
+/**
+ * Determines whether given password matches the credentials stored in given
+ * user document (as created by CouchDB or "pouchdb-auth").
+ * @param userDocument - Document from the "_users" database.
+ * @param userDocument.derived_key - Hex encoded derived password key.
+ * @param userDocument.iterations - Number of "pbkdf2" iterations.
+ * @param userDocument.password_scheme - Used hashing scheme.
+ * @param userDocument.password_sha - Hex encoded "simple" scheme hash.
+ * @param userDocument.pbkdf2_prf - Pseudo random function used by "pbkdf2".
+ * @param userDocument.salt - Salt used for hashing.
+ * @param password - Password to check.
+ * @returns Promise resolving to a boolean indicating whether the password
+ * matches. Resolves to "null" if stored credentials are missing or use an
+ * unknown scheme.
+ */
+export const isMatchingPassword = async (
+    userDocument: {
+        derived_key?: string
+        iterations?: number
+        password_scheme?: string
+        password_sha?: string
+        pbkdf2_prf?: string
+        salt?: string
+    },
+    password: string
+): Promise<boolean | null> => {
+    const {salt} = userDocument
+    if (typeof salt !== 'string')
+        return null
+
+    let expectedKey: string | undefined
+    let givenKey: Buffer
+    if (userDocument.password_scheme === 'pbkdf2') {
+        expectedKey = userDocument.derived_key
+        if (
+            typeof expectedKey !== 'string' ||
+            typeof userDocument.iterations !== 'number'
+        )
+            return null
+
+        const iterations = userDocument.iterations
+        const keyLength = expectedKey.length / 2
+        try {
+            givenKey = await new Promise<Buffer>((resolve, reject) => {
+                pbkdf2(
+                    password,
+                    salt,
+                    iterations,
+                    keyLength,
+                    userDocument.pbkdf2_prf ?? 'sha1',
+                    (error: Error | null, key: Buffer) => {
+                        if (error)
+                            reject(error)
+                        else
+                            resolve(key)
+                    }
+                )
+            })
+        } catch {
+            // NOTE: Unknown pseudo random functions can not be checked.
+            return null
+        }
+    } else if (userDocument.password_scheme === 'simple') {
+        expectedKey = userDocument.password_sha
+        if (typeof expectedKey !== 'string')
+            return null
+
+        givenKey = createHash('sha1').update(password + salt).digest()
+    } else
+        return null
+
+    const expectedBuffer = Buffer.from(expectedKey, 'hex')
+
+    return (
+        expectedBuffer.length === givenKey.length &&
+        timingSafeEqual(
+            new Uint8Array(expectedBuffer), new Uint8Array(givenKey)
+        )
+    )
 }
 /**
  * Determines the effective database URL to connect to based on given
