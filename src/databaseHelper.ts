@@ -20,59 +20,55 @@ import type {
     Attachment,
     BaseModel,
     BaseModelConfiguration,
-    BasePropertyDefinition,
     BasicScope,
     CheckedDocumentResult,
-    CheckedPropertyResult,
     CommonScope,
     Constraint,
-    ConstraintKey,
-    DatabaseError,
-    DateRepresentationType,
     Document,
     DocumentContent,
     EvaluationError,
-    EvaluationErrorData,
     EvaluationResult,
     FileDefinition,
     FullAttachment,
     Model,
     Models,
     PartialFullDocument,
-    PropertyScope,
     PropertyDefinition,
     SecuritySettings,
-    SelectionOption,
     SpecialPropertyNames,
     StubAttachment,
-    TypeDefinition,
     UpdateStrategy,
     UserContext, Type
 } from './type'
 
-import {Logger} from 'clientnode'
-
 import {authorize} from './databaseHelperParts/authorize'
 import {
-    determineJSONEnvironment, throwError
+    determineJSONEnvironment, log, throwError
 } from './databaseHelperParts/environment'
 import {
     createGenericHelpers,
-    determineTrimmedString,
     evaluate as evaluateExpression,
     fileNameMatchesModelType,
-    getDateTime,
-    normalizeDateTime
+    getDateTime
 } from './databaseHelperParts/generic'
 import {
     checkModelType, determineOldModelMapping
 } from './databaseHelperParts/modelType'
+import type {
+    CheckPropertyContent, PropertyContext
+} from './databaseHelperParts/context'
+import {
+    createPropertyAccessChecker
+} from './databaseHelperParts/property/access'
+import {
+    createPropertyConstraintsChecker
+} from './databaseHelperParts/property/constraints'
+import {
+    createPropertyContentChecker
+} from './databaseHelperParts/property/content'
+import {createPropertyHooks} from './databaseHelperParts/property/hooks'
 // endregion
-export {authorize}
-/**
- * WebNode plugin interface with all provided hooks.
- */
-export const log = new Logger({name: 'web-node.couchdb.database'})
+export {authorize, log}
 /**
  * Represents a design document validation function for given model
  * specification.
@@ -377,881 +373,58 @@ export const validateDocumentUpdate = <
             model[specialNames.additional]
         )
             additionalPropertyDefinition = model[specialNames.additional]
-        // region document specific functions
-        /**
-         * Evaluates given property's constraint hooks of given types and
-         * throws if any of them is not satisfied.
-         * @param newValue - New property value.
-         * @param name - Property name.
-         * @param propertyDefinition - Property specification.
-         * @param oldValue - Old property value.
-         * @param types - Constraint types to check.
-         */
-        const checkPropertyConstraints = <Type extends PropertyValue>(
-            newValue: Type,
-            name: string,
-            propertyDefinition: PropertyDefinition<Type, AdditionalDefinition>,
-            oldValue?: Type,
-            types: Array<ConstraintKey> = [
-                'constraintExecution', 'constraintExpression'
-            ]
-        ) => {
-            const localUpdateStrategy: UpdateStrategy =
-                propertyDefinition.updateStrategy || updateStrategy
-
-            for (const type of types)
-                if (Object.prototype.hasOwnProperty.call(
-                    propertyDefinition, type
-                )) {
-                    type Scope = PropertyScope<
-                        ObjectType,
-                        Type,
-                        PropertyValue,
-                        AttachmentType,
-                        AdditionalDefinition,
-                        AdditionalPropertiesType
-                    >
-
-                    let result:(
-                        EvaluationResult<
-                            ObjectType,
-                            boolean | undefined,
-                            PropertyValue,
-                            AttachmentType,
-                            AdditionalDefinition,
-                            AdditionalPropertiesType,
-                            Scope
-                        > |
-                        undefined
-                    ) = undefined
-                    try {
-                        result = evaluate<boolean, Scope>(
-                            // @ts-expect-error "prop...S..[type]" is optional.
-                            propertyDefinition[type].evaluation,
-                            type.endsWith('Expression'),
-                            {
-                                checkPropertyContent,
-
-                                model,
-                                modelName,
-                                name,
-                                type,
-
-                                newDocument: localNewDocument,
-                                newValue,
-                                oldDocument: localOldDocument,
-                                oldValue,
-
-                                parentNames,
-                                pathDescription,
-
-                                propertyDefinition: propertyDefinition,
-
-                                updateStrategy: localUpdateStrategy,
-                                ignoreIfNoOldDocument
-                            }
-                        )
-                    } catch (error) {
-                        if (((
-                            error: unknown
-                        ): error is DatabaseError & EvaluationErrorData =>
-                            Object.prototype.hasOwnProperty.call(
-                                error, 'compilation'
-                            )
-                        )(error))
-                            throwError(
-                                `Compilation: Hook "${type}" has invalid` +
-                                ` code "${error.code}": ` +
-                                `"${error.message ?? 'unknown'}"` +
-                                `${pathDescription}.`
-                            )
-
-                        if (((
-                            error: unknown
-                        ): error is DatabaseError & EvaluationErrorData =>
-                            Object.prototype.hasOwnProperty.call(
-                                error, 'runtime'
-                            )
-                        )(error))
-                            throwError(
-                                `Runtime: Hook "${type}" has throw an ` +
-                                `error with code "${error.code}": ` +
-                                `"${error.message ?? 'unknown'}"` +
-                                `${pathDescription}.`
-                            )
-
-                        if (!Object.prototype.hasOwnProperty.call(
-                            error, 'empty'
-                        ))
-                            throw error
-                    }
-
-                    if (result && !result.result) {
-                        const description = determineTrimmedString(
-                            propertyDefinition[type]?.description
-                        )
-
-                        throwError(
-                            type.charAt(0).toUpperCase() +
-                            `${type.substring(1)}: ` +
-                            (description ?
-                                /*
-                                    eslint-disable
-                                    @typescript-eslint/no-implied-eval,
-                                    @typescript-eslint/no-unsafe-call
-                                */
-                                new Function(
-                                    ...Object.keys(result.scope),
-                                    `return ${description}`
-                                )(...Object.values(result.scope) as
-                                    Array<unknown>
-                                ) as string :
-                                `Property "${name}" should satisfy ` +
-                                `constraint "${result.code}" (given ` +
-                                `"${serialize(newValue)}")${pathDescription}.`
-                                /*
-                                    eslint-enable
-                                    @typescript-eslint/no-implied-eval,
-                                    @typescript-eslint/no-unsafe-call
-                                */
-                            )
-                        )
-                    }
-                }
+        // region property checks
+        const propertyContext: PropertyContext<
+            ObjectType,
+            AttachmentType,
+            AdditionalDefinition,
+            AdditionalPropertiesType
+        > = {
+            checkDocument,
+            evaluate,
+            getUpdateStrategy: () => updateStrategy,
+            ignoreIfNoOldDocument,
+            model,
+            modelConfiguration,
+            get modelName() {
+                return modelName
+            },
+            models,
+            get newDocument() {
+                return localNewDocument
+            },
+            oldDocument: localOldDocument,
+            parentNames,
+            pathDescription,
+            saveDateTimeAsNumber,
+            serialize
         }
-        /**
-         * Checks given property value against its specified types, ranges,
-         * selections, patterns and constraints.
-         * @param newValue - New property value.
-         * @param name - Property name.
-         * @param propertyDefinition - Property specification.
-         * @param oldValue - Old property value.
-         * @returns Object holding the (normalized) new value and the path of
-         * its first change.
-         */
-        const checkPropertyContent = <Type extends PropertyValue>(
-            newValue: Type,
-            name: string,
-            propertyDefinition: PropertyDefinition<Type, AdditionalDefinition>,
-            oldValue?: Type
-        ): CheckedPropertyResult<Type> => {
-            const localUpdateStrategy: UpdateStrategy =
-                propertyDefinition.updateStrategy || updateStrategy
 
-            let changedPath: Array<string> = []
-            // region type
-            const types = ([] as Array<TypeDefinition>).concat(
-                propertyDefinition.type ? propertyDefinition.type : []
-            )
-            let nestedObjectTypeMatched = false
-            let typeMatched = false
-            for (const type of types)
-                if (
-                    typeof type === 'string' &&
-                    Object.prototype.hasOwnProperty.call(models, type) ||
-                    typeof type === 'object'
-                ) {
-                    const modelName =
-                        typeof type === 'string' ? type : 'in-place'
-
-                    if (
-                        typeof newValue === 'object' &&
-                        Object.getPrototypeOf(newValue) === Object.prototype
-                    ) {
-                        let result: (
-                            CheckedDocumentResult<
-                                ObjectType, AdditionalPropertiesType
-                            > |
-                            undefined
-                            )
-
-                        try {
-                            result = checkDocument(
-                                newValue as PartialFullDocumentType,
-                                oldValue as null | PartialFullDocumentType,
-                                modelName,
-                                typeof type === 'string' ?
-                                    models[type] :
-                                    (type as ModelType),
-                                parentNames.concat(name),
-                                localUpdateStrategy
-                            )
-                        } catch (error) {
-                            const errorMessage = (
-                                (
-                                    error as Partial<Error> | undefined
-                                )?.message ??
-                                'unknown'
-                            )
-
-                            if (types.length === 1)
-                                throwError(
-                                    `NestedType: Under key "${name}" isn't ` +
-                                    `of type "${modelName}" (given ` +
-                                    `"${serialize(newValue)}" of type ` +
-                                    `${typeof newValue}) Issue is ` +
-                                    `"${errorMessage}"${pathDescription}.`
-                                )
-                            else
-                                void log.debug(
-                                    `Tried to match "${serialize(newValue)}"`,
-                                    `with type "${modelName}". Got error:`,
-                                    `"${errorMessage}"`
-                                )
-                        }
-
-                        if (result) {
-                            if (result.changedPath.length)
-                                changedPath = result.changedPath
-                            newValue = result.newDocument as Type
-                            if (serialize(newValue) === serialize({}))
-                                return {newValue: undefined, changedPath}
-
-                            nestedObjectTypeMatched = true
-                            typeMatched = true
-                            break
-                        }
-                    } else if (types.length === 1)
-                        throwError(
-                            `NestedType: Under key "${name}" isn't of type ` +
-                            `"${modelName}" (given "${serialize(newValue)}" ` +
-                            `of type ${typeof newValue})${pathDescription}.`
-                        )
-                } else if (type === 'DateTime') {
-                    const initialNewValue: unknown = newValue
-
-                    newValue = normalizeDateTime(
-                        newValue as DateRepresentationType,
-                        saveDateTimeAsNumber
-                    ) as Type
-
-                    if (
-                        saveDateTimeAsNumber &&
-                        (typeof newValue !== 'number' || isNaN(newValue)) ||
-                        !saveDateTimeAsNumber &&
-                        typeof newValue !== 'string'
-                    ) {
-                        if (types.length === 1)
-                            throwError(
-                                `PropertyType: Property "${name}" isn't of ` +
-                                `(valid) type "DateTime" (given "` +
-                                (
-                                    serialize(initialNewValue)
-                                        .replace(/^"/, '')
-                                        .replace(/"$/, '')
-                                ) +
-                                `" of type "${typeof initialNewValue}")` +
-                                `${pathDescription}.`
-                            )
-                    } else {
-                        typeMatched = true
-                        break
-                    }
-                } else if (
-                    typeof type === 'string' &&
-                    ['boolean', 'integer', 'number', 'string'].includes(type)
-                )
-                    if (
-                        typeof newValue === 'number' && isNaN(newValue) ||
-                        !(type === 'integer' || typeof newValue === type) ||
-                        type === 'integer' &&
-                        parseInt(newValue as string, 10) !== newValue
-                    ) {
-                        if (types.length === 1)
-                            throwError(
-                                `PropertyType: Property "${name}" isn't of ` +
-                                `(valid) type "${type}" (given ` +
-                                `"${serialize(newValue)}" of type ` +
-                                `"${typeof newValue}")${pathDescription}.`
-                            )
-                    } else {
-                        typeMatched = true
-                        break
-                    }
-                else if (
-                    typeof type === 'string' && type.startsWith('foreignKey:')
-                ) {
-                    const foreignKeyType = (
-                        models[type.substring('foreignKey:'.length)][idName] as
-                            PropertyDefinition
-                    ).type as string
-                    if (foreignKeyType === typeof newValue) {
-                        typeMatched = true
-                        break
-                    } else if (types.length === 1)
-                        throwError(
-                            `PropertyType: Foreign key property "${name}" ` +
-                            `isn't of type "${foreignKeyType}" (given ` +
-                            `"${serialize(newValue)}" of type ` +
-                            `"${typeof newValue}")${pathDescription}.`
-                        )
-                } else if (
-                    type === 'any' || serialize(newValue) === serialize(type)
-                ) {
-                    typeMatched = true
-                    break
-                } else if (types.length === 1)
-                    throwError(
-                        `PropertyType: Property "${name}" isn't value ` +
-                        `"${String(type)}" (given "` +
-                        serialize(newValue)
-                            .replace(/^"/, '')
-                            .replace(/"$/, '') +
-                        `" of type "${typeof newValue}")${pathDescription}.`
-                    )
-
-            if (!typeMatched)
-                throwError(
-                    'PropertyType: None of the specified types "' +
-                    (
-                        types
-                            .map((type) =>
-                                typeof type === 'string' ? type : 'in-place'
-                            )
-                            .join('", "')
-                    ) +
-                    `" for property "${name}" matches value "` +
-                    serialize(newValue)
-                        .replace(/^"/, '')
-                        .replace(/"$/, '') +
-                    `${newValue as string}" of type "${typeof newValue}"` +
-                    `${pathDescription}.`
-                )
-            // endregion
-            // region range
-            if (typeof newValue === 'string') {
-                if (
-                    typeof propertyDefinition.minimumLength === 'number' &&
-                    newValue.length < propertyDefinition.minimumLength
-                )
-                    throwError(
-                        `MinimalLength: Property "${name}" must have ` +
-                        'minimal length ' +
-                        (propertyDefinition.minimumLength as
-                            unknown as
-                            string
-                        ) +
-                        ` (given ${newValue as string} with length ` +
-                        `${String((newValue as string).length)})` +
-                        `${pathDescription}.`
-                    )
-                if (
-                    typeof propertyDefinition.maximumLength === 'number' &&
-                    newValue.length > propertyDefinition.maximumLength
-                )
-                    throwError(
-                        `MaximalLength: Property "${name}" must have ` +
-                        'maximal length ' +
-                        (
-                            propertyDefinition.maximumLength as
-                                unknown as
-                                string
-                        ) +
-                        ` (given ${newValue as string} with length ` +
-                        `${String((newValue as string).length)})` +
-                        `${pathDescription}.`
-                    )
-            }
-            if (typeof newValue === 'number') {
-                if (
-                    typeof propertyDefinition.minimum === 'number' &&
-                    newValue < propertyDefinition.minimum
-                )
-                    throwError(
-                        `Minimum: Property "${name}" (type ` +
-                        ([] as Array<string>)
-                            .concat(propertyDefinition.type as string)
-                            .join(' or ') +
-                        ') must satisfy a minimum of ' +
-                        (
-                            propertyDefinition.minimum as
-                                unknown as
-                                string
-                        ) +
-                        ` (given ${String(newValue)} is too low)` +
-                        `${pathDescription}.`
-                    )
-                if (
-                    typeof propertyDefinition.maximum === 'number' &&
-                    newValue > propertyDefinition.maximum
-                )
-                    throwError(
-                        `Maximum: Property "${name}" (type ` +
-                        ([] as Array<string>)
-                            .concat(propertyDefinition.type as string)
-                            .join(' or ') +
-                        ') must satisfy a maximum of ' +
-                        (
-                            propertyDefinition.maximum as
-                                unknown as
-                                string
-                        ) +
-                        ` (given ${String(newValue)} is too high)` +
-                        `${pathDescription}.`
-                    )
-            }
-            // endregion
-            // region selection
-            if (propertyDefinition.selection) {
-                let selection =
-                    Array.isArray(propertyDefinition.selection) ?
-                        propertyDefinition.selection.map(
-                            (value: unknown): unknown =>
-                                (
-                                    value as SelectionOption | undefined
-                                )?.value === undefined ?
-                                    value :
-                                    (value as SelectionOption).value
-                        ) :
-                        Object.keys(propertyDefinition.selection)
-
-                if (propertyDefinition.type === 'DateTime')
-                    selection =
-                        (selection as Array<DateRepresentationType>)
-                            .map((value) => normalizeDateTime(
-                                value, saveDateTimeAsNumber
-                            ))
-
-                if (!selection.includes(newValue))
-                    throwError(
-                        `Selection: Property "${name}" (type ` +
-                        ([] as Array<string>)
-                            .concat(propertyDefinition.type as string)
-                            .join(' or ') +
-                        `) should be one of "${selection.join('", "')}". ` +
-                        `But is "${newValue as string}"${pathDescription}.`
-                    )
-            }
-            // endregion
-            // region pattern
-            if (propertyDefinition.pattern) {
-                const patterns = (
-                    [] as Array<RegExp | string>
-                ).concat(propertyDefinition.pattern)
-                let matched = false
-                for (const pattern of patterns)
-                    if (new RegExp(pattern).test(newValue as string)) {
-                        matched = true
-                        break
-                    }
-                if (!matched)
-                    throwError(
-                        `PatternMatch: Property "${name}" should ` +
-                        'match regular expression pattern ' +
-                        `"${patterns.join('", "')}" (given ` +
-                        `"${newValue as string}")${pathDescription}.`
-                    )
-            }
-            if (propertyDefinition.invertedPattern)
-                for (const pattern of (
-                    [] as Array<RegExp | string>
-                ).concat(propertyDefinition.invertedPattern))
-                    if (new RegExp(pattern).test(newValue as string))
-                        throwError(
-                            `InvertedPatternMatch: Property "${name}" ` +
-                            'should not match regular expression pattern ' +
-                            `${String(pattern)} (given ` +
-                            `"${String(newValue)}")${pathDescription}.`
-                        )
-            // endregion
-            checkPropertyConstraints<Type>(
-                newValue, name, propertyDefinition, oldValue
-            )
-
-            if (
-                // NOTE: Nested object should formulate its changed path than.
-                !nestedObjectTypeMatched &&
-                (
-                    !propertyDefinition.preventVersionCreation ||
-                    updateStrategy === 'migrate'
-                ) &&
-                serialize(newValue) !== serialize(oldValue)
-            )
-                changedPath = parentNames.concat(name, 'value updated')
-
-            return {newValue, changedPath}
-        }
-        /**
-         * Checks given property's writable, mutable and nullable constraints
-         * and removes unchanged or nulled values from the new document if
-         * appropriate.
-         * @param propertyDefinition - Property specification.
-         * @param newDocument - Document to check.
-         * @param oldDocument - Previous version of the document.
-         * @param name - Property name.
-         * @param pathDescription - Description of the property path for error
-         * messages.
-         * @returns A boolean indicating whether the property is already fully
-         * handled and needs no further checks.
-         */
-        const checkPropertyWriteableMutableNullable = <
-            Type extends PropertyValue
-        >(
-                propertyDefinition: BasePropertyDefinition<
+        const checkPropertyConstraints = createPropertyConstraintsChecker(
+            propertyContext,
+            <Type extends PropertyValue>(
+                newValue: Type,
+                name: string,
+                propertyDefinition: PropertyDefinition<
                     Type, AdditionalDefinition
                 >,
-                newDocument: PartialFullDocumentType,
-                oldDocument: null | PartialFullDocumentType,
-                name: PropertyName,
-                pathDescription: string
-            ): boolean => {
-            const localUpdateStrategy: UpdateStrategy =
-                propertyDefinition.updateStrategy || updateStrategy
-            const value = newDocument[name] as Type
-            // region writable
-            if (!propertyDefinition.writable)
-                if (oldDocument)
-                    if (
-                        Object.prototype.hasOwnProperty.call(
-                            oldDocument, name
-                        ) &&
-                        serialize(value) === serialize(oldDocument[name])
-                    ) {
-                        if (
-                            name !== idName &&
-                            localUpdateStrategy === 'incremental'
-                        )
-                            delete newDocument[name]
-
-                        return true
-                    } else
-                        throwError(
-                            `Readonly: Property ${String(name)}" is` +
-                            'not writable (old document ' +
-                            `"${serialize(oldDocument)}")${pathDescription}.`
-                        )
-                else
-                    throwError(
-                        `Readonly: Property "${String(name)}" is not ` +
-                        `writable${pathDescription}.`
-                    )
-            // endregion
-            // region mutable
-            if (
-                !propertyDefinition.mutable &&
-                oldDocument &&
-                Object.prototype.hasOwnProperty.call(oldDocument, name)
+                oldValue?: Type
+            ) => checkPropertyContent<Type>(
+                newValue, name, propertyDefinition, oldValue
             )
-                if (serialize(value) === serialize(oldDocument[name])) {
-                    if (
-                        localUpdateStrategy === 'incremental' &&
-                        !modelConfiguration.property.name.reserved.concat(
-                            specialNames.deleted, idName, revisionName
-                        ).includes(String(name))
-                    )
-                        delete newDocument[name]
-
-                    return true
-                } else if (localUpdateStrategy !== 'migrate')
-                    throwError(
-                        `Immutable: Property "${String(name)}" is not ` +
-                        `writable. Trying to update from ` +
-                        `"${String(oldDocument[name])}" to ` +
-                        `"${String(value)}" (old document ` +
-                        `"${serialize(oldDocument)}")${pathDescription}.`
-                    )
-            // endregion
-            // region nullable
-            if (value === null)
-                if (propertyDefinition.nullable) {
-                    if (
-                        localUpdateStrategy !== 'incremental' ||
-                        !oldDocument ||
-                        oldDocument[name] === undefined
-                    )
-                        delete newDocument[name]
-
-                    if (
-                        oldDocument &&
-                        Object.prototype.hasOwnProperty.call(oldDocument, name)
-                    )
-                        changedPath = parentNames.concat(
-                            String(name), 'delete property'
-                        )
-
-                    return true
-                } else
-                    throwError(
-                        `NotNull: Property "${String(name)}" should not be ` +
-                        `"null"${pathDescription}.`
-                    )
-            // endregion
-            return false
-        }
-        /// region create hook
-        /**
-         * Runs given property's create hooks if the property is newly created
-         * and sets their (defined) results as property value.
-         * @param propertyDefinition - Property specification.
-         * @param newDocument - Document to update.
-         * @param oldDocument - Previous version of the document.
-         * @param name - Property or attachment name.
-         * @param attachmentsTarget - Attachments to write results to instead
-         * of the document.
-         */
-        const runCreatePropertyHook = <Type extends PropertyValue>(
-            propertyDefinition: PropertyDefinition<Type, AdditionalDefinition>,
-            newDocument: PartialFullDocumentType,
-            oldDocument: null | PartialFullDocumentType,
-            name: (keyof Attachments) | (keyof PartialFullDocumentType),
-            attachmentsTarget?: Attachments
-        ) => {
-            const localUpdateStrategy =
-                propertyDefinition.updateStrategy || updateStrategy
-
-            if (
-                !oldDocument ||
-                !(
-                    Object.prototype.hasOwnProperty.call(oldDocument, name) ||
-                    Object.prototype.hasOwnProperty.call(newDocument, name) ||
-                    propertyDefinition.nullable ||
-                    Object.prototype.hasOwnProperty.call(
-                        propertyDefinition, 'default'
-                    )
-                )
-            )
-                for (const type of [
-                    'createExecution', 'createExpression'
-                ] as const)
-                    if (Object.prototype.hasOwnProperty.call(
-                        propertyDefinition, type
-                    )) {
-                        type Scope = PropertyScope<
-                            ObjectType,
-                            null | Type | undefined,
-                            PropertyValue,
-                            AttachmentType,
-                            AdditionalDefinition,
-                            AdditionalPropertiesType
-                        >
-
-                        let result:(
-                            EvaluationResult<
-                                PartialFullDocumentType,
-                                null | Type | undefined,
-                                PropertyValue,
-                                AttachmentType,
-                                AdditionalDefinition,
-                                AdditionalPropertiesType,
-                                Scope
-                            > |
-                            undefined
-                        ) = undefined
-
-                        try {
-                            result = evaluate<null | Type | undefined, Scope>(
-                                propertyDefinition[type],
-                                type.endsWith('Expression'),
-                                {
-                                    attachmentsTarget,
-
-                                    checkPropertyContent,
-
-                                    model,
-                                    modelName,
-                                    name: String(name),
-                                    type,
-
-                                    newDocument,
-                                    oldDocument,
-
-                                    newValue: undefined,
-                                    oldValue: undefined,
-
-                                    parentNames,
-                                    pathDescription,
-
-                                    propertyDefinition: propertyDefinition,
-
-                                    updateStrategy: localUpdateStrategy,
-                                    ignoreIfNoOldDocument
-                                }
-                            )
-                        } catch (error) {
-                            if (((error: unknown): error is EvaluationError =>
-                                Object.prototype.hasOwnProperty.call(
-                                    error, 'compilation'
-                                )
-                            )(error))
-                                throwError(
-                                    `Compilation: Hook "${type}" has ` +
-                                    `invalid code "${error.code}" for ` +
-                                    `property "${String(name)}": ` +
-                                    `"${error.message ?? 'unknown'}"` +
-                                    `${pathDescription}.`
-                                )
-
-                            if (((error: unknown): error is EvaluationError =>
-                                Object.prototype.hasOwnProperty.call(
-                                    error, 'runtime'
-                                )
-                            )(error))
-                                throwError(
-                                    `Runtime: Hook "${type}" has throw ` +
-                                    `an error with code "${error.code}" for ` +
-                                    `property "${String(name)}": ` +
-                                    `"${error.message ?? 'unknown'}"` +
-                                    `${pathDescription}.`
-                                )
-
-                            if (!Object.prototype.hasOwnProperty.call(
-                                error, 'empty'
-                            ))
-                                throw error
-                        }
-
-                        if (
-                            result &&
-                            ![null, undefined].includes(result.result as null)
-                        )
-                            if (attachmentsTarget)
-                                attachmentsTarget[name as keyof Attachments] =
-                                    result.result as unknown as AttachmentType
-                            else
-                                (newDocument[name] as Type) =
-                                    result.result as Type
-                    }
-        }
-        /// endregion
-        /// region update hook
-        /**
-         * Trims and nullifies empty property values as configured and runs
-         * given property's update hooks setting their results as property
-         * value.
-         * @param propertyDefinition - Property specification.
-         * @param newDocument - Document to update.
-         * @param oldDocument - Previous version of the document.
-         * @param name - Property or attachment name.
-         * @param attachmentsTarget - Attachments to write results to instead
-         * of the document.
-         */
-        const runUpdatePropertyHook = <Type extends PropertyValue>(
-            propertyDefinition: PropertyDefinition<Type, AdditionalDefinition>,
-            newDocument: PartialFullDocumentType,
-            oldDocument: null | PartialFullDocumentType,
-            name: (keyof Attachments) | (keyof PartialFullDocumentType),
-            attachmentsTarget?: Attachments
-        ) => {
-            const localUpdateStrategy =
-                propertyDefinition.updateStrategy || updateStrategy
-
-            if (!attachmentsTarget) {
-                if (!(
-                    propertyDefinition.runUpdateHookAlways ||
-                    Object.prototype.hasOwnProperty.call(newDocument, name)
-                ))
-                    return
-
-                if (
-                    propertyDefinition.trim &&
-                    typeof newDocument[name] === 'string'
-                )
-                    (newDocument[name] as string) =
-                        (newDocument[name] as string).trim()
-
-                if (
-                    propertyDefinition.emptyEqualsNull &&
-                    (
-                        newDocument[name] === '' ||
-                        Array.isArray(newDocument[name]) &&
-                        (
-                            newDocument[name] as Array<DocumentContent>
-                        ).length === 0 ||
-                        newDocument[name] !== null &&
-                        typeof newDocument[name] === 'object' &&
-                        Object.keys(newDocument).length === 0
-                    )
-                )
-                    (newDocument[name] as null) = null
-            }
-
-
-            for (const type of [
-                'updateExecution', 'updateExpression'
-            ] as const)
-                if (Object.prototype.hasOwnProperty.call(
-                    propertyDefinition, type
-                ))
-                    try {
-                        const result = evaluate<
-                            Type,
-                            PropertyScope<
-                                ObjectType,
-                                Type,
-                                PropertyValue,
-                                AttachmentType,
-                                AdditionalDefinition,
-                                AdditionalPropertiesType
-                            >
-                        >(
-                            propertyDefinition[type],
-                            type.endsWith('Expression'),
-                            {
-                                attachmentsTarget,
-
-                                checkPropertyContent,
-
-                                model,
-                                modelName,
-                                name: String(name),
-                                type,
-
-                                newDocument,
-                                oldDocument,
-
-                                newValue: newDocument[name] as Type,
-                                oldValue:
-                                    (oldDocument && oldDocument[name]) as Type,
-
-                                parentNames,
-                                pathDescription,
-
-                                propertyDefinition: propertyDefinition,
-
-                                updateStrategy: localUpdateStrategy,
-                                ignoreIfNoOldDocument
-                            }
-                        )
-
-                        if (attachmentsTarget)
-                            attachmentsTarget[name as keyof Attachments] =
-                                result.result as AttachmentType
-                        else if (result.result !== undefined)
-                            (newDocument[name] as Type) = result.result
-                    } catch (error) {
-                        if (((error: unknown): error is EvaluationError =>
-                            Object.prototype.hasOwnProperty.call(
-                                error, 'compilation'
-                            )
-                        )(error))
-                            throwError(
-                                `Compilation: Hook "${type}" has invalid ` +
-                                `code "${error.code}" for property "` +
-                                `${String(name)}": ` +
-                                `"${error.message ?? 'unknown'}"` +
-                                `${pathDescription}.`
-                            )
-
-                        if (((error: unknown): error is EvaluationError =>
-                            Object.prototype.hasOwnProperty.call(
-                                error, 'runtime'
-                            )
-                        )(error))
-                            throwError(
-                                `Runtime: Hook "${type}" has throw an error` +
-                                ` with code "${error.code}" for property ` +
-                                `"${String(name)}": ` +
-                                `"${error.message ?? 'unknown'}"` +
-                                `${pathDescription}.`
-                            )
-
-                        if (!Object.prototype.hasOwnProperty.call(
-                            error, 'empty'
-                        ))
-                            throw error
-                    }
-        }
-        /// endregion
+        )
+        const checkPropertyContent: CheckPropertyContent<
+            ObjectType,
+            AttachmentType,
+            AdditionalDefinition,
+            AdditionalPropertiesType
+        > = createPropertyContentChecker(
+            propertyContext, checkPropertyConstraints
+        )
+        const checkPropertyWriteableMutableNullable =
+            createPropertyAccessChecker(propertyContext)
+        const {runCreatePropertyHook, runUpdatePropertyHook} =
+            createPropertyHooks(propertyContext, checkPropertyContent)
         // endregion
         const specifiedPropertyNames = (
             Object.keys(model) as Array<keyof PartialFullDocumentType>
@@ -1804,22 +977,27 @@ export const validateDocumentUpdate = <
                                 if (fileNameMatchesModelType(
                                     type, fileName, file
                                 )) {
-                                    checkPropertyWriteableMutableNullable<
-                                        AttachmentType | null
-                                    >(
-                                        file,
-                                        localNewDocument,
-                                        localOldDocument,
-                                        fileName,
-                                        pathDescription
-                                    )
+                                    const result =
+                                        checkPropertyWriteableMutableNullable<
+                                            AttachmentType | null
+                                        >(
+                                            file,
+                                            localNewDocument,
+                                            localOldDocument,
+                                            fileName,
+                                            pathDescription
+                                        )
+                                    if (result.changedPath)
+                                        changedPath = result.changedPath
 
                                     break
                                 }
                             }
 
                     continue
-                } else if (checkPropertyWriteableMutableNullable<
+                }
+
+                const accessResult = checkPropertyWriteableMutableNullable<
                     AdditionalPropertiesType | ValueOf<ObjectType>
                 >(
                     propertyDefinition as PropertyDefinition<
@@ -1829,7 +1007,10 @@ export const validateDocumentUpdate = <
                     localOldDocument,
                     name,
                     pathDescription
-                ))
+                )
+                if (accessResult.changedPath)
+                    changedPath = accessResult.changedPath
+                if (accessResult.handled)
                     continue
                 // endregion
                 const isArrayType = (

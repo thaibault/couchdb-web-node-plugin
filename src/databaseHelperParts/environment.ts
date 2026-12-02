@@ -15,12 +15,19 @@
 */
 // region imports
 import type {Mapping} from 'clientnode'
+
+import {Logger} from 'clientnode'
 // endregion
 /*
     NOTE: Everything in here ends up in the "databaseHelper.cjs" bundle which
     is evaluated inside the couchdb javaScript environment. So only depend on
     code available there.
 */
+/**
+ * Logger shared by all database helper parts.
+ */
+export const log = new Logger({name: 'web-node.couchdb.database'})
+
 export interface JSONEnvironment {
     serializeData: (value: unknown) => string
     parseJSON: (value: string) => unknown
