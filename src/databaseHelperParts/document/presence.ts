@@ -72,11 +72,7 @@ export const checkPresence = <
     } = context
     const specialNames = context.modelConfiguration.property.name.special
     const typeName = specialNames.type
-    /*
-        NOTE: A property's update strategy stays in effect for all following
-        properties and checks of this document, so it is written back.
-    */
-    let updateStrategy = context.getUpdateStrategy()
+    const documentUpdateStrategy = context.getUpdateStrategy()
 
     let changedPath = givenChangedPath
 
@@ -115,6 +111,8 @@ export const checkPresence = <
                 const newFileNames: Array<keyof Attachments> =
                     Object.keys(newAttachments)
                         .filter((fileName: string): boolean =>
+                            // NOTE: "null" or no data marks a removed file.
+                            newAttachments[fileName] !== null &&
                             (
                                 newAttachments[fileName] as FullAttachment
                             ).data !== null &&
@@ -138,13 +136,16 @@ export const checkPresence = <
                                 Object.prototype.hasOwnProperty.call(
                                     newAttachments, fileName
                                 ) &&
-                                Object.prototype.hasOwnProperty.call(
-                                    newAttachments[fileName], 'data'
-                                ) &&
                                 (
-                                    newAttachments[fileName] as
-                                        FullAttachment
-                                ).data === null
+                                    newAttachments[fileName] === null ||
+                                    Object.prototype.hasOwnProperty.call(
+                                        newAttachments[fileName], 'data'
+                                    ) &&
+                                    (
+                                        newAttachments[fileName] as
+                                            FullAttachment
+                                    ).data === null
+                                )
                             ) &&
                             Boolean(oldAttachments[fileName]) &&
                             (
@@ -176,10 +177,10 @@ export const checkPresence = <
                     PropertyDefinition<
                         AttachmentType, AdditionalDefinition
                     >
-                updateStrategy =
+                // NOTE: A specific update strategy only holds for its files.
+                const updateStrategy =
                     propertyDefinition.updateStrategy ||
-                    updateStrategy
-                context.setUpdateStrategy(updateStrategy)
+                    documentUpdateStrategy
 
                 for (const fileName of newFileNames)
                     runCreatePropertyHook<AttachmentType>(
@@ -261,9 +262,9 @@ export const checkPresence = <
             ) as PropertyDefinition<
                 ValueOf<ObjectType>, AdditionalDefinition
             >
-            updateStrategy =
-                propertyDefinition.updateStrategy || updateStrategy
-            context.setUpdateStrategy(updateStrategy)
+            // NOTE: A specific update strategy only holds for its property.
+            const updateStrategy =
+                propertyDefinition.updateStrategy || documentUpdateStrategy
 
             runCreatePropertyHook<ValueOf<ObjectType>>(
                 propertyDefinition,
@@ -340,7 +341,7 @@ export const checkPresence = <
                         propertyDefinition.default as
                             typeof localNewDocument[keyof ObjectType]
 
-                    changedPath = changedPath.concat(
+                    changedPath = parentNames.concat(
                         String(name), 'add default value'
                     )
                 }

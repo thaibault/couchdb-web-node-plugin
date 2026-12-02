@@ -467,9 +467,6 @@ export const validateDocumentUpdate = <
             setNewDocument: (document: PartialFullDocumentType) => {
                 localNewDocument = document
             },
-            setUpdateStrategy: (strategy: UpdateStrategy) => {
-                updateStrategy = strategy
-            },
             specifiedPropertyNames
         }
 

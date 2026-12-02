@@ -115,10 +115,6 @@ export interface PropertyContext<
         AdditionalDefinition,
         AdditionalPropertiesType
     >
-    /*
-        NOTE: The document's update strategy changes while its properties are
-        checked, so it has to be determined on each call.
-    */
     getUpdateStrategy: () => UpdateStrategy
     ignoreIfNoOldDocument: boolean
     model: Model<
@@ -221,6 +217,5 @@ export interface DocumentContext<
     setNewDocument: (
         document: PartialFullDocument<ObjectType, AdditionalPropertiesType>
     ) => void
-    setUpdateStrategy: (updateStrategy: UpdateStrategy) => void
     specifiedPropertyNames: Array<keyof ObjectType>
 }

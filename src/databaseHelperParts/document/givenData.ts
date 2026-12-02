@@ -22,7 +22,8 @@ import type {
     DocumentContent,
     FileDefinition,
     PartialFullDocument,
-    PropertyDefinition
+    PropertyDefinition,
+    UpdateStrategy
 } from '../../type'
 
 import type {DocumentContext, PropertyValueOf} from '../context'
@@ -89,10 +90,27 @@ export const checkGivenData = <
 
     let changedPath = givenChangedPath
 
+    /**
+     * Determines the update strategy of given property: its specific one or
+     * the document's one.
+     * @param name - Property name.
+     * @returns Determined update strategy.
+     */
+    const determinePropertyUpdateStrategy = (name: string): UpdateStrategy =>
+        (
+            Object.prototype.hasOwnProperty.call(model, name) ?
+                (model[name as keyof typeof model] as
+                    undefined | {updateStrategy?: UpdateStrategy}
+                )?.updateStrategy :
+                additionalPropertyDefinition?.updateStrategy
+        ) ||
+        updateStrategy
+
     /// region remove new data which already exists
-    if (localOldDocument && updateStrategy === 'incremental')
+    if (localOldDocument)
         for (const [name, value] of Object.entries(localNewDocument))
             if (
+                determinePropertyUpdateStrategy(name) === 'incremental' &&
                 Object.prototype.hasOwnProperty.call(
                     localOldDocument, name
                 ) &&
@@ -347,7 +365,8 @@ export const checkGivenData = <
                 //// endregion
                 if (!(
                     propertyDefinition.preventVersionCreation &&
-                    updateStrategy !== 'migrate' ||
+                    determinePropertyUpdateStrategy(String(name)) !==
+                        'migrate' ||
                     localOldDocument &&
                     Object.prototype.hasOwnProperty.call(
                         localOldDocument, name
@@ -394,7 +413,10 @@ export const checkGivenData = <
                 // NOTE: Do not use "newValue" here anymore.
                 if (localNewDocument[name] === null)
                     if (oldValue === undefined) {
-                        if (updateStrategy === 'fillUp')
+                        if (
+                            determinePropertyUpdateStrategy(String(name)) ===
+                                'fillUp'
+                        )
                             delete localNewDocument[name]
                     } else
                         changedPath = parentNames.concat(

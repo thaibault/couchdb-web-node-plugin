@@ -884,6 +884,43 @@ describe('databaseHelper', () => {
                         }
                     }
                 }
+            ],
+            /*
+                Attachments given as "null" or without data are removed, also
+                if they follow each other.
+            */
+            [
+                [
+                    {
+                        [typeName]: 'Test',
+                        [attachmentName]: {
+                            a: null as unknown as Attachment,
+                            b: {data: null} as unknown as Attachment
+                        },
+                        c: 'new'
+                    },
+                    {
+                        [typeName]: 'Test',
+                        [attachmentName]: {
+                            /* eslint-disable camelcase */
+                            a: {content_type: 'text/plain', data: 'YQ=='},
+                            b: {content_type: 'text/plain', data: 'Yg=='}
+                            /* eslint-enable camelcase */
+                        },
+                        c: 'old'
+                    }
+                ],
+                {entities: {Test: {
+                    [attachmentName]: {
+                        a: {nullable: true}, b: {nullable: true}
+                    },
+                    c: {}
+                }}},
+                {
+                    fillUp: {[typeName]: 'Test', c: 'new'},
+                    incremental: {c: 'new'},
+                    replace: {[typeName]: 'Test', c: 'new'}
+                }
             ]
         ]))(
             '%#. allowed attachment validateDocumentUpdate ' +

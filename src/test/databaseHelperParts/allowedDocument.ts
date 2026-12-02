@@ -341,6 +341,28 @@ describe('databaseHelper', () => {
                     incremental: {c: 'new'},
                     replace: {[typeName]: 'Test', c: 'new'}
                 }
+            ],
+            /*
+                A property specific update strategy only holds for that
+                property (and its nested items) but not for following ones.
+            */
+            [
+                [
+                    {[typeName]: 'Test', c: 'newC'},
+                    {[typeName]: 'Test', a: 'oldA', b: 'oldB', c: 'oldC'}
+                ],
+                {entities: {Test: {
+                    a: {updateStrategy: 'fillUp'},
+                    b: {nullable: true},
+                    c: {}
+                }}},
+                {
+                    fillUp: {
+                        [typeName]: 'Test', a: 'oldA', b: 'oldB', c: 'newC'
+                    },
+                    incremental: {a: 'oldA', c: 'newC'},
+                    replace: {[typeName]: 'Test', a: 'oldA', c: 'newC'}
+                }
             ]
         ]))(
             '%#. allowed general environment validateDocumentUpdate ' +

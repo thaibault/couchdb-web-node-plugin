@@ -17,7 +17,11 @@
 import type {FirstParameter, Mapping} from 'clientnode'
 
 import type {
-    Attachment, FileDefinition, FullAttachment, StubAttachment
+    Attachment,
+    FileDefinition,
+    FullAttachment,
+    StubAttachment,
+    UpdateStrategy
 } from '../../type'
 
 import type {DocumentContext} from '../context'
@@ -72,6 +76,23 @@ export const checkAttachments = <
             model[specialNames.attachment] as Mapping<
                 FileDefinition<AttachmentType, AdditionalDefinition
             >>
+        /**
+         * Determines the update strategy of given file: the specific one of
+         * its attachment type or the document's one.
+         * @param fileName - Name of the file.
+         * @returns Determined update strategy.
+         */
+        const determineFileUpdateStrategy = (
+            fileName: string
+        ): UpdateStrategy => {
+            for (const [type, specification] of Object.entries(
+                attachmentModel
+            ))
+                if (fileNameMatchesModelType(type, fileName, specification))
+                    return specification.updateStrategy || updateStrategy
+
+            return updateStrategy
+        }
 
         const newAttachments =
             localNewDocument[specialNames.attachment] as Attachments
@@ -141,7 +162,10 @@ export const checkAttachments = <
                                     'attachment removed'
                                 )
 
-                            if (updateStrategy === 'incremental')
+                            if (
+                                determineFileUpdateStrategy(fileName) ===
+                                    'incremental'
+                            )
                                 delete newAttachments[fileName]
                         } else
                             changedPath = parentNames.concat(
@@ -149,9 +173,13 @@ export const checkAttachments = <
                                 fileName,
                                 'attachment updated'
                             )
-                    } else if (updateStrategy === 'fillUp')
+                    } else if (
+                        determineFileUpdateStrategy(fileName) === 'fillUp'
+                    )
                         newAttachments[fileName] = oldAttachment
-                    else if (updateStrategy === 'replace')
+                    else if (
+                        determineFileUpdateStrategy(fileName) === 'replace'
+                    )
                         changedPath = parentNames.concat(
                             specialNames.attachment,
                             fileName,
@@ -159,13 +187,14 @@ export const checkAttachments = <
                         )
         }
 
+        // NOTE: "null" or no data marks a removed file.
         for (const [fileName, newAttachment] of Object.entries(
             newAttachments
-        )) {
-            if (!newAttachment)
-                break
-
-            if ((newAttachment as unknown as FullAttachment).data === null)
+        ))
+            if (
+                !newAttachment ||
+                (newAttachment as unknown as FullAttachment).data === null
+            )
                 delete newAttachments[fileName]
             else if (!(
                 oldAttachments &&
@@ -188,7 +217,6 @@ export const checkAttachments = <
                     fileName,
                     'attachment updated'
                 )
-        }
         // endregion
         if (Object.keys(newAttachments).length === 0)
             delete localNewDocument[specialNames.attachment]
