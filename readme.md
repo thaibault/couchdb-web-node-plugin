@@ -565,14 +565,25 @@ Afterwards, every change matching one of the queries evaluates the
 property's "updateExpression" if given. It gets the change's "id", "seq",
 "deleted" and the changed "document" (only if the changes stream
 "updateMaterializedViewsChangesStream" includes documents). A result other
-than "undefined" replaces the property's value.
+than "undefined" is written as a partial update containing only this
+property. Like every write it passes the model validation: the update
+strategy "fillUp" takes over all other properties from the stored view
+document, and the hooks of the view model run as usual. A property's own
+"updateExpression" in the view model gets the result as "newValue" and the
+stored value as "oldValue", returning "undefined" keeps "newValue".
 <!--deDE:
     Danach wertet jede Änderung, die zu einer der Abfragen passt, den
     "updateExpression" der Eigenschaft aus, falls angegeben. Er erhält "id",
     "seq" und "deleted" der Änderung sowie das geänderte "document" (nur
     wenn der Änderungsstrom "updateMaterializedViewsChangesStream" Dokumente
-    enthält). Ein Ergebnis ungleich "undefined" ersetzt den Wert der
-    Eigenschaft.
+    enthält). Ein Ergebnis ungleich "undefined" wird als Teilaktualisierung
+    geschrieben, die nur diese Eigenschaft enthält. Wie jeder
+    Schreibzugriff durchläuft sie die Modellvalidierung: Die
+    Aktualisierungsstrategie "fillUp" übernimmt alle anderen Eigenschaften
+    aus dem gespeicherten Sichtdokument, und die Hooks des Sichtmodells
+    laufen wie gewohnt. Ein eigener "updateExpression" einer Eigenschaft im
+    Sichtmodell erhält das Ergebnis als "newValue" und den gespeicherten
+    Wert als "oldValue", die Rückgabe von "undefined" behält "newValue" bei.
 -->
 <!--frFR:
     Ensuite, chaque modification correspondant à l'une des requêtes évalue
@@ -580,8 +591,67 @@ than "undefined" replaces the property's value.
     "seq" et "deleted" de la modification ainsi que le "document" modifié
     (uniquement si le flux de modifications
     "updateMaterializedViewsChangesStream" inclut les documents). Un
-    résultat différent de "undefined" remplace la valeur de la propriété.
+    résultat différent de "undefined" est écrit comme mise à jour partielle
+    ne contenant que cette propriété. Comme toute écriture, elle passe par
+    la validation du modèle: la stratégie de mise à jour "fillUp" reprend
+    toutes les autres propriétés du document de vue enregistré, et les hooks
+    du modèle de vue s'exécutent normalement. Un "updateExpression" propre à
+    une propriété du modèle de vue reçoit le résultat comme "newValue" et la
+    valeur enregistrée comme "oldValue", retourner "undefined" conserve
+    "newValue".
 -->
+
+The view's "updateExpression" has no access to the stored view document.
+Values depending on their previous state, like a counter, therefore combine
+both expressions: the view's expression reports what happened and the
+model's expression computes the new value. Counting books including
+creations and deletions afterwards:
+<!--deDE:
+    Der "updateExpression" der Sicht hat keinen Zugriff auf das gespeicherte
+    Sichtdokument. Werte, die von ihrem vorherigen Zustand abhängen, wie ein
+    Zähler, kombinieren daher beide Ausdrücke: Der Ausdruck der Sicht meldet,
+    was passiert ist, und der Ausdruck des Modells berechnet den neuen Wert.
+    Bücher zählen, einschließlich späterer Neuanlagen und Löschungen:
+-->
+<!--frFR:
+    Le "updateExpression" de la vue n'a pas accès au document de vue
+    enregistré. Les valeurs dépendant de leur état précédent, comme un
+    compteur, combinent donc les deux expressions: l'expression de la vue
+    signale ce qui s'est passé et l'expression du modèle calcule la nouvelle
+    valeur. Compter les livres, y compris les créations et suppressions
+    ultérieures:
+-->
+
+```JSON
+{
+    "webNode": {
+        "couchdb": {
+            "materializedViews": {
+                "BookStatistic": {
+                    "numberOfBooks": {
+                        "initialMapperExpression": "data.length",
+                        "query": {"fields": ["_id"], "selector": {"-type": "Book"}},
+                        "updateExpression": "deleted ? 'deleted' : document._rev.startsWith('1-') ? 'created' : undefined"
+                    }
+                }
+            },
+            "model": {
+                "entities": {
+                    "BookStatistic": {
+                        "_extends": "_materializedView",
+                        "numberOfBooks": {
+                            "minimum": 0,
+                            "type": "integer",
+                            "updateExpression": "newValue === 'created' ? oldValue + 1 : newValue === 'deleted' ? Math.max(oldValue - 1, 0) : undefined"
+                        }
+                    }
+                }
+            },
+            "updateMaterializedViewsChangesStream": {"include_docs": true}
+        }
+    }
+}
+```
 
 <!--|deDE:Hooks und Dienste-->
 <!--|frFR:Hooks et services-->
@@ -592,6 +662,8 @@ Hooks and services
   database.<!--deDE:"services.couchdb.connection": PouchDB-Verbindung zur Anwendungsdatenbank.--><!--frFR:"services.couchdb.connection": Connexion PouchDB à la base de données de l'application.-->
 - "services.couchdb.validateDocument": Validates a document against the model
   without writing it.<!--deDE:"services.couchdb.validateDocument": Validiert ein Dokument gegen das Modell, ohne es zu schreiben.--><!--frFR:"services.couchdb.validateDocument": Valide un document par rapport au modèle sans l'écrire.-->
+- "services.couchdb.reinitializeMaterializedViews": Rebuilds all
+  materialized views from their queries.<!--deDE:"services.couchdb.reinitializeMaterializedViews": Baut alle materialisierten Sichten aus ihren Abfragen neu auf.--><!--frFR:"services.couchdb.reinitializeMaterializedViews": Reconstruit toutes les vues matérialisées à partir de leurs requêtes.-->
 - "services.couchdb.server.restart": Restarts the database server.<!--deDE:"services.couchdb.server.restart": Startet den Datenbankserver neu.--><!--frFR:"services.couchdb.server.restart": Redémarre le serveur de base de données.-->
 - "couchdbChange": Hook called for each change in the database.<!--deDE:"couchdbChange": Hook, der bei jeder Änderung in der Datenbank aufgerufen wird.--><!--frFR:"couchdbChange": Hook appelé à chaque modification dans la base de données.-->
 - "couchdbInitializeChangesStream": Hook called after the changes stream was
