@@ -2876,6 +2876,72 @@ describe('databaseHelper', () => {
                 }
             ],
             // endregion
+            /*
+                region document hooks replacing the document before its
+                properties are checked
+            */
+            /*
+                NOTE: Property constraints and hooks have to see the document
+                and model name a document hook produced, not the given ones.
+            */
+            [
+                [{[typeName]: 'Test', a: 'a'}],
+                {entities: {Test: {
+                    [specialNames.create.expression]:
+                        `({...newDocument, b: 'replaced'})`,
+                    a: {constraintExpression: {
+                        evaluation: `newDocument.b === 'replaced'`
+                    }},
+                    b: {}
+                }}},
+                {
+                    fillUp: {[typeName]: 'Test', a: 'a', b: 'replaced'},
+                    incremental: {[typeName]: 'Test', a: 'a', b: 'replaced'},
+                    replace: {[typeName]: 'Test', a: 'a', b: 'replaced'}
+                }
+            ],
+            [
+                [{[typeName]: 'Test', a: 'a'}],
+                {entities: {Test: {
+                    [specialNames.update.expression]:
+                        `({...newDocument, b: 'replaced'})`,
+                    a: {
+                        constraintExpression: {
+                            evaluation: `newDocument.b === 'replaced'`
+                        },
+                        updateExpression: `newDocument.b`
+                    },
+                    b: {}
+                }}},
+                {
+                    fillUp: {
+                        [typeName]: 'Test', a: 'replaced', b: 'replaced'
+                    },
+                    incremental: {
+                        [typeName]: 'Test', a: 'replaced', b: 'replaced'
+                    },
+                    replace: {
+                        [typeName]: 'Test', a: 'replaced', b: 'replaced'
+                    }
+                }
+            ],
+            [
+                [{[typeName]: 'Test'}],
+                {entities: {
+                    Other: {},
+                    Test: {
+                        [specialNames.create.expression]:
+                            `({...newDocument, [typeName]: 'Other'})`,
+                        a: {createExpression: 'modelName'}
+                    }
+                }},
+                {
+                    fillUp: {[typeName]: 'Other', a: 'Other'},
+                    incremental: {[typeName]: 'Other', a: 'Other'},
+                    replace: {[typeName]: 'Other', a: 'Other'}
+                }
+            ],
+            // endregion
             // region scope helpers
             [
                 [{
