@@ -155,16 +155,20 @@ export const validateDocumentUpdate = <
     let id = ''
     let revision = ''
     /**
-     * Updates the current "id" and "revision" from the new document.
+     * Updates the current "id" and "revision" from given document.
+     * @param document - Document to take "id" and "revision" from. Defaults
+     * to the given new document but document hooks may replace it.
      */
-    const setDocumentEnvironment = () => {
-        id = Object.prototype.hasOwnProperty.call(newDocument, idName) ?
-            newDocument[idName] as string :
+    const setDocumentEnvironment = (
+        document: PartialFullDocumentType = newDocument
+    ) => {
+        id = Object.prototype.hasOwnProperty.call(document, idName) ?
+            document[idName] as string :
             ''
         revision = Object.prototype.hasOwnProperty.call(
-            newDocument, revisionName
+            document, revisionName
         ) ?
-            newDocument[revisionName] as string :
+            document[revisionName] as string :
             ''
     }
     setDocumentEnvironment()
@@ -564,7 +568,7 @@ export const validateDocumentUpdate = <
                             localNewDocument, localOldDocument, modelTypeContext
                         )
 
-                        setDocumentEnvironment()
+                        setDocumentEnvironment(localNewDocument)
 
                         if (localNewDocument[typeName] !== modelName)
                             return checkAsNewModel(
@@ -649,7 +653,7 @@ export const validateDocumentUpdate = <
                         localNewDocument, localOldDocument, modelTypeContext
                     )
 
-                    setDocumentEnvironment()
+                    setDocumentEnvironment(localNewDocument)
 
                     if (localNewDocument[typeName] !== modelName)
                         return checkAsNewModel(
@@ -1805,8 +1809,17 @@ export const validateDocumentUpdate = <
         isDefinedPropertyValue,
         serialize,
 
-        id,
-        revision,
+        /*
+            NOTE: Document hooks may change "id" and "revision" so they have to
+            be determined when an expression is evaluated (the scope is copied
+            for each evaluation).
+        */
+        get id() {
+            return id
+        },
+        get revision() {
+            return revision
+        },
 
         idName,
         revisionName,

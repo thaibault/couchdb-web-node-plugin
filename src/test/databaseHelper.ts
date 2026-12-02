@@ -3071,8 +3071,65 @@ describe('databaseHelper', () => {
                     replace: {[typeName]: 'Other', a: 'Other', b: 'b'}
                 }
             ],
+            /*
+                Expressions have to see the revision (and id) of the document a
+                document hook produced.
+            */
+            [
+                [{[typeName]: 'Test', [revisionName]: '1-a'}],
+                {entities: {Test: {
+                    [specialNames.create.expression]:
+                        `({...newDocument, [revisionName]: '2-b'})`,
+                    a: {createExpression: 'revision'}
+                }}},
+                {
+                    fillUp: {
+                        [typeName]: 'Test', [revisionName]: '2-b', a: '2-b'
+                    },
+                    incremental: {
+                        [typeName]: 'Test', [revisionName]: '2-b', a: '2-b'
+                    },
+                    replace: {
+                        [typeName]: 'Test', [revisionName]: '2-b', a: '2-b'
+                    }
+                }
+            ],
+            [
+                [{[typeName]: 'Test', [revisionName]: '1-a'}],
+                {entities: {Test: {
+                    [specialNames.update.expression]:
+                        `({...newDocument, [revisionName]: '2-b'})`,
+                    a: {updateExpression: 'revision', runUpdateHookAlways: true}
+                }}},
+                {
+                    fillUp: {
+                        [typeName]: 'Test', [revisionName]: '2-b', a: '2-b'
+                    },
+                    incremental: {
+                        [typeName]: 'Test', [revisionName]: '2-b', a: '2-b'
+                    },
+                    replace: {
+                        [typeName]: 'Test', [revisionName]: '2-b', a: '2-b'
+                    }
+                }
+            ],
             // endregion
             // region scope helpers
+            // Given document's attachments have to be checked.
+            [
+                [{[typeName]: 'Test'}],
+                {entities: {Test: {a: {createExpression: `String(
+                    attachmentWithPrefixExists(
+                        'te',
+                        {[specialNames.attachment]: {test: {data: 'x'}}}
+                    )
+                )`}}}},
+                {
+                    fillUp: {[typeName]: 'Test', a: 'true'},
+                    incremental: {[typeName]: 'Test', a: 'true'},
+                    replace: {[typeName]: 'Test', a: 'true'}
+                }
+            ],
             [
                 [{
                     [typeName]: 'Test',

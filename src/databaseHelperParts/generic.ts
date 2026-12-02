@@ -293,7 +293,8 @@ export const createGenericHelpers = <
             )) {
                 const attachments =
                     document[specialNames.attachment] as Attachments
-                const name: null | string = getFileNameByPrefix(namePrefix)
+                const name: null | string =
+                    getFileNameByPrefix(namePrefix, attachments)
 
                 if (name) {
                     const attachment = attachments[name]
