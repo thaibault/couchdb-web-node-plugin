@@ -64,6 +64,9 @@ import {
     getDateTime,
     normalizeDateTime
 } from './databaseHelperParts/generic'
+import {
+    checkModelType, determineOldModelMapping
+} from './databaseHelperParts/modelType'
 // endregion
 export {authorize}
 /**
@@ -215,21 +218,14 @@ export const validateDocumentUpdate = <
         else
             delete (newDocument as Partial<Document>)[revisionName]
 
-    /// region collect old model types to migrate.
-    const oldModelMapping: Mapping = {}
-    if (modelConfiguration.updateStrategy === 'migrate')
-        for (const [name, model] of Object.entries(models))
-            if (
-                Object.prototype.hasOwnProperty.call(
-                    model, specialNames.oldType
-                ) &&
-                model[specialNames.oldType]
-            )
-                for (const oldName of ([] as Array<string>).concat(
-                    model[specialNames.oldType] as Array<string>
-                ))
-                    oldModelMapping[oldName] = name
-    /// endregion
+    const modelTypeContext = {
+        checkPublicModelType,
+        modelConfiguration,
+        models,
+        oldModelMapping: determineOldModelMapping(
+            models, specialNames, modelConfiguration.updateStrategy
+        )
+    }
 
     const {deepCopy, serializeData} =
         determineJSONEnvironment(toJSON, fromJSON)
@@ -312,68 +308,6 @@ export const validateDocumentUpdate = <
                 givenScope
             )
     /// endregion
-
-    /**
-     * Ensures given document has a public and specified model type. Takes over
-     * the old document's type if allowed by the update strategy and maps old
-     * model names to their new ones.
-     * @param localNewDocument - Document to check.
-     * @param localOldDocument - Previous version of the document.
-     */
-    const checkModelType = (
-        localNewDocument: PartialFullDocumentType,
-        localOldDocument: null | PartialFullDocumentType = null
-    ) => {
-        // region check for model type (optionally migrate them)
-        if (!Object.prototype.hasOwnProperty.call(
-            localNewDocument, typeName
-        ))
-            if (
-                localOldDocument &&
-                Object.prototype.hasOwnProperty.call(
-                    localOldDocument, typeName
-                ) &&
-                ['fillUp', 'migrate'].includes(
-                    modelConfiguration.updateStrategy
-                )
-            )
-                localNewDocument[typeName] = localOldDocument[typeName]
-            else
-                throwError(
-                    'Type: You have to specify a model type via property ' +
-                    `"${typeName}".`
-                )
-
-        if (
-            checkPublicModelType &&
-            !(new RegExp(
-                modelConfiguration.property.name.typePattern.public
-            )).test(localNewDocument[typeName] as string)
-        )
-            throwError(
-                'TypeName: You have to specify a model type which ' +
-                'matches "' +
-                modelConfiguration.property.name.typePattern.public +
-                `" as public type (given "` +
-                `${localNewDocument[typeName] as string}").`
-            )
-
-        if (!Object.prototype.hasOwnProperty.call(
-            models, localNewDocument[typeName] as string
-        ))
-            if (Object.prototype.hasOwnProperty.call(
-                oldModelMapping, localNewDocument[typeName] as string
-            ))
-                localNewDocument[typeName] =
-                    oldModelMapping[localNewDocument[typeName] as string]
-            else
-                throwError(
-                    'Model: Given model "' +
-                    `${localNewDocument[typeName] as string}" is not ` +
-                    `specified.`
-                )
-        // endregion
-    }
 
     /**
      * Validates given (nested) document against given model specification and
@@ -1416,7 +1350,9 @@ export const validateDocumentUpdate = <
                         localNewDocument = result
 
                     if (parentNames.length === 0) {
-                        checkModelType(localNewDocument, localOldDocument)
+                        checkModelType(
+                            localNewDocument, localOldDocument, modelTypeContext
+                        )
 
                         modelName = localNewDocument[typeName] as string
 
@@ -1496,7 +1432,9 @@ export const validateDocumentUpdate = <
                     localNewDocument = result
 
                 if (parentNames.length === 0) {
-                    checkModelType(localNewDocument, localOldDocument)
+                    checkModelType(
+                        localNewDocument, localOldDocument, modelTypeContext
+                    )
 
                     modelName = localNewDocument[typeName] as string
 
@@ -2675,7 +2613,7 @@ export const validateDocumentUpdate = <
             }
     // endregion
 
-    checkModelType(newDocument, oldDocument)
+    checkModelType(newDocument, oldDocument, modelTypeContext)
 
     const modelName = newDocument[typeName] as string
     const model: ModelType = models[modelName]
