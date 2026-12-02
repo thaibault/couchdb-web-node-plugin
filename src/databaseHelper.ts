@@ -22,11 +22,8 @@ import type {
     BaseModelConfiguration,
     BasicScope,
     CheckedDocumentResult,
-    CommonScope,
-    Constraint,
     Document,
     DocumentContent,
-    EvaluationError,
     EvaluationResult,
     FileDefinition,
     FullAttachment,
@@ -35,7 +32,6 @@ import type {
     PartialFullDocument,
     PropertyDefinition,
     SecuritySettings,
-    SpecialPropertyNames,
     StubAttachment,
     UpdateStrategy,
     UserContext, Type
@@ -57,6 +53,9 @@ import {
 import type {
     CheckPropertyContent, DocumentContext
 } from './databaseHelperParts/context'
+import {
+    checkDocumentConstraints
+} from './databaseHelperParts/document/constraints'
 import {runDocumentHooks} from './databaseHelperParts/document/hooks'
 import {
     createPropertyAccessChecker
@@ -1105,128 +1104,7 @@ export const validateDocumentUpdate = <
                         delete localNewDocument[name]
                 }
             }
-        /// region constraint
-        for (const type of Object.keys(
-            specialNames.constraint
-        ) as Array<keyof SpecialPropertyNames['constraint']>) {
-            const constraintName = specialNames.constraint[type]
-
-            if (Object.prototype.hasOwnProperty.call(model, constraintName)) {
-                const constraints = model[constraintName] as Array<Constraint>
-                for (const constraint of ([] as Array<Constraint>).concat(
-                    constraints
-                )) {
-                    type Scope = CommonScope<
-                        ObjectType,
-                        PropertyValue,
-                        AttachmentType,
-                        AdditionalDefinition,
-                        AdditionalPropertiesType
-                    >
-
-                    let result: (
-                        EvaluationResult<
-                            ObjectType,
-                            boolean | undefined,
-                            PropertyValue,
-                            AttachmentType,
-                            AdditionalDefinition,
-                            AdditionalPropertiesType,
-                            Scope
-                        > |
-                        undefined
-                        ) = undefined
-                    try {
-                        result = evaluate<boolean, Scope>(
-                            constraint.evaluation,
-                            constraintName ===
-                            specialNames.constraint.expression,
-                            {
-                                checkPropertyContent,
-
-                                model,
-                                modelName,
-                                type: constraintName,
-
-                                newDocument: localNewDocument,
-                                oldDocument: localOldDocument,
-
-                                parentNames,
-                                pathDescription,
-
-                                updateStrategy,
-                                ignoreIfNoOldDocument
-                            }
-                        )
-                    } catch (error) {
-                        if (((error: unknown): error is EvaluationError =>
-                            Object.prototype.hasOwnProperty.call(
-                                error, 'compilation'
-                            )
-                        )(error))
-                            throwError(
-                                `Compilation: Hook "${constraintName}" has ` +
-                                `invalid code "${error.code}": ` +
-                                `"${error.message ?? 'unknown'}"` +
-                                `${pathDescription}.`
-                            )
-
-                        if (((error: unknown): error is EvaluationError =>
-                            Object.prototype.hasOwnProperty.call(
-                                error, 'runtime'
-                            )
-                        )(error))
-                            throwError(
-                                `Runtime: Hook "${constraintName}" ` +
-                                `has thrown an error with code ` +
-                                `"${error.code}": ` +
-                                `"${error.message ?? 'unknown'}"` +
-                                `${pathDescription}.`
-                            )
-
-                        if (!Object.prototype.hasOwnProperty.call(
-                            error, 'empty'
-                        ))
-                            throw error
-                    }
-
-                    if (result && !result.result) {
-                        const errorName =
-                            constraintName.replace(/^[^a-zA-Z]+/, '')
-
-                        throwError(
-                            errorName.charAt(0).toUpperCase() +
-                            `${errorName.substring(1)}: ` +
-                            (
-                                constraint.description ?
-                                    /*
-                                        eslint-disable
-                                        @typescript-eslint/no-implied-eval,
-                                        @typescript-eslint/no-unsafe-call
-                                    */
-                                    new Function(
-                                        ...Object.keys(result.scope),
-                                        'return ' +
-                                        constraint.description.trim()
-                                    )(...Object.values(result.scope) as
-                                        Array<unknown>
-                                    ) as string :
-                                    `Model "${modelName}" should satisfy ` +
-                                    `constraint "${result.code}" (given ` +
-                                    `"${serialize(localNewDocument)}")` +
-                                    `${pathDescription}.`
-                                /*
-                                    eslint-enable
-                                    @typescript-eslint/no-implied-eval,
-                                    @typescript-eslint/no-unsafe-call
-                                */
-                            )
-                        )
-                    }
-                }
-            }
-        }
-        /// endregion
+        checkDocumentConstraints(documentContext)
         /// region attachment
         if (Object.prototype.hasOwnProperty.call(
             localNewDocument, specialNames.attachment
