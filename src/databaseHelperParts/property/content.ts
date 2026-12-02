@@ -151,6 +151,19 @@ export const createPropertyContentChecker = <
                             localUpdateStrategy
                         )
                     } catch (error) {
+                        /*
+                            NOTE: A nested document requesting to ignore the
+                            whole update is not a type mismatch.
+                        */
+                        if (
+                            typeof (
+                                error as Partial<{forbidden: unknown}> | null
+                            )?.forbidden === 'string' &&
+                            (error as {forbidden: string}).forbidden
+                                .startsWith('NoChange:')
+                        )
+                            throw error
+
                         const errorMessage = (
                             (
                                 error as Partial<Error> | undefined

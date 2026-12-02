@@ -411,6 +411,21 @@ describe('databaseHelper', () => {
                 }],
                 {entities: {Test: {}}},
                 'NoChange'
+            ],
+            // Ignore updates for already removed nested documents.
+            [
+                [
+                    {
+                        [typeName]: 'Test',
+                        a: {[specialNames.ignoreIfNoOldDocument]: true}
+                    },
+                    {[typeName]: 'Test', z: 'z'}
+                ],
+                {entities: {
+                    Nested: {b: {nullable: true}},
+                    Test: {a: {type: 'Nested'}, z: {nullable: true}}
+                }},
+                'NoChange'
             ]
         ] as Array<ForbiddenTest>)(
             '%#. forbidden general environment validateDocumentUpdate ' +
@@ -770,6 +785,43 @@ describe('databaseHelper', () => {
                     a: {}
                 }}},
                 'Runtime'
+            ],
+            // A changed model type has to satisfy its new model.
+            [
+                [{[typeName]: 'Test', a: 'a'}],
+                {entities: {
+                    Other: {x: {nullable: false}},
+                    Test: {
+                        [specialNames.create.expression]:
+                            `({...newDocument, [typeName]: 'Other'})`,
+                        a: {}
+                    }
+                }},
+                'MissingProperty'
+            ],
+            [
+                [{[typeName]: 'Test', a: 'a'}],
+                {entities: {
+                    Other: {},
+                    Test: {
+                        [specialNames.update.expression]:
+                            `({...newDocument, [typeName]: 'Other'})`,
+                        a: {}
+                    }
+                }},
+                'Property'
+            ],
+            [
+                [{[typeName]: 'Test'}],
+                {entities: {
+                    Other: {[specialNames.create.expression]:
+                        `({...newDocument, [typeName]: 'Test'})`
+                    },
+                    Test: {[specialNames.create.expression]:
+                        `({...newDocument, [typeName]: 'Other'})`
+                    }
+                }},
+                'ModelTypeCycle'
             ]
             // endregion
         ] as Array<ForbiddenTest>)(
@@ -2397,6 +2449,46 @@ describe('databaseHelper', () => {
                     incremental: {[typeName]: 'Test', a: 1, b: 2},
                     replace: {[typeName]: 'Test', a: 1, b: 2}
                 }
+            ],
+            // Nested documents can specify their own update strategy.
+            [
+                [
+                    {
+                        [typeName]: 'Test',
+                        a: {[specialNames.updateStrategy]: 'fillUp', c: 'c'}
+                    },
+                    {[typeName]: 'Test', a: {b: 'b'}}
+                ],
+                {entities: {
+                    Nested: {b: {nullable: true}, c: {nullable: true}},
+                    Test: {a: {type: 'Nested'}}
+                }},
+                {
+                    fillUp: {[typeName]: 'Test', a: {b: 'b', c: 'c'}},
+                    incremental: {a: {b: 'b', c: 'c'}},
+                    replace: {[typeName]: 'Test', a: {b: 'b', c: 'c'}}
+                }
+            ],
+            [
+                [
+                    {
+                        [typeName]: 'Test',
+                        a: {
+                            [specialNames.ignoreIfNoOldDocument]: true,
+                            c: 'c'
+                        }
+                    },
+                    {[typeName]: 'Test', a: {b: 'b'}}
+                ],
+                {entities: {
+                    Nested: {b: {nullable: true}, c: {nullable: true}},
+                    Test: {a: {type: 'Nested'}}
+                }},
+                {
+                    fillUp: {[typeName]: 'Test', a: {b: 'b', c: 'c'}},
+                    incremental: {a: {c: 'c'}},
+                    replace: {[typeName]: 'Test', a: {c: 'c'}}
+                }
             ]
         ]))(
             '%#. allowed general environment validateDocumentUpdate ' +
@@ -2925,20 +3017,28 @@ describe('databaseHelper', () => {
                     }
                 }
             ],
+            /*
+                A document hook changing the model type continues with the
+                new model: its own hooks and property specifications apply.
+            */
             [
                 [{[typeName]: 'Test'}],
                 {entities: {
-                    Other: {},
+                    Other: {
+                        [specialNames.create.expression]:
+                            `({...newDocument, b: 'b'})`,
+                        a: {createExpression: 'modelName'},
+                        b: {}
+                    },
                     Test: {
                         [specialNames.create.expression]:
-                            `({...newDocument, [typeName]: 'Other'})`,
-                        a: {createExpression: 'modelName'}
+                            `({...newDocument, [typeName]: 'Other'})`
                     }
                 }},
                 {
-                    fillUp: {[typeName]: 'Other', a: 'Other'},
-                    incremental: {[typeName]: 'Other', a: 'Other'},
-                    replace: {[typeName]: 'Other', a: 'Other'}
+                    fillUp: {[typeName]: 'Other', a: 'Other', b: 'b'},
+                    incremental: {[typeName]: 'Other', a: 'Other', b: 'b'},
+                    replace: {[typeName]: 'Other', a: 'Other', b: 'b'}
                 }
             ],
             // endregion

@@ -316,6 +316,8 @@ export const validateDocumentUpdate = <
      * @param updateStrategy - Update strategy to use.
      * @param ignoreIfNoOldDocument - Indicates whether the update should be
      * ignored if no old document exists.
+     * @param visitedModelNames - Model names the document had before document
+     * hooks changed its type.
      * @returns Object holding the checked document and the path of its first
      * change.
      */
@@ -326,34 +328,36 @@ export const validateDocumentUpdate = <
         model: ModelType,
         parentNames: Array<string> = [],
         updateStrategy: UpdateStrategy = modelConfiguration.updateStrategy,
-        ignoreIfNoOldDocument = false
+        ignoreIfNoOldDocument = false,
+        visitedModelNames: Array<string> = []
     ): CheckedDocumentResult<ObjectType, AdditionalPropertiesType> => {
         const pathDescription =
             parentNames.length ? ` in "${parentNames.join('" -> "')}"` : ''
         let changedPath: Array<string> = []
 
-
+        const givenUpdateStrategy = updateStrategy
         if (Object.prototype.hasOwnProperty.call(
             model, specialNames.updateStrategy
         ))
             updateStrategy =
                 model[specialNames.updateStrategy] as UpdateStrategy
+        let documentUpdateStrategy: undefined | UpdateStrategy
         if (Object.prototype.hasOwnProperty.call(
-            newDocument, specialNames.updateStrategy
+            localNewDocument, specialNames.updateStrategy
         )) {
-            updateStrategy =
+            documentUpdateStrategy = updateStrategy =
                 localNewDocument[specialNames.updateStrategy] as UpdateStrategy
             delete localNewDocument[specialNames.updateStrategy]
         }
         if (Object.prototype.hasOwnProperty.call(
-            newDocument, specialNames.ignoreIfNoOldDocument
+            localNewDocument, specialNames.ignoreIfNoOldDocument
         )) {
             ignoreIfNoOldDocument =
                 localNewDocument[specialNames.ignoreIfNoOldDocument] as boolean
             delete localNewDocument[specialNames.ignoreIfNoOldDocument]
         }
 
-        if (ignoreIfNoOldDocument && !oldDocument)
+        if (ignoreIfNoOldDocument && !localOldDocument)
             throwError(
                 'NoChange: No old data given to an update request. ' +
                 'A deletion might happened before due to a race condition. ' +
@@ -373,6 +377,41 @@ export const validateDocumentUpdate = <
             model[specialNames.additional]
         )
             additionalPropertyDefinition = model[specialNames.additional]
+        /**
+         * Checks the document again from scratch against the model of given
+         * (by a document hook changed) model name.
+         * @param newModelName - Model name the document hooks determined.
+         * @returns Result of checking the document as an instance of the new
+         * model.
+         */
+        const checkAsNewModel = (
+            newModelName: string
+        ): CheckedDocumentResult<ObjectType, AdditionalPropertiesType> => {
+            const modelNames = visitedModelNames.concat(modelName)
+            if (modelNames.includes(newModelName))
+                throwError(
+                    'ModelTypeCycle: Document hooks change the model type ' +
+                    `in a cycle ("${modelNames.concat(newModelName).join(
+                        '" -> "'
+                    )}")${pathDescription}.`
+                )
+
+            // Restore an explicitly given update strategy for the new model.
+            if (documentUpdateStrategy)
+                localNewDocument[specialNames.updateStrategy] =
+                    documentUpdateStrategy
+
+            return checkDocument(
+                localNewDocument,
+                localOldDocument,
+                newModelName,
+                models[newModelName],
+                parentNames,
+                givenUpdateStrategy,
+                ignoreIfNoOldDocument,
+                modelNames
+            )
+        }
         // region property checks
         const propertyContext: PropertyContext<
             ObjectType,
@@ -386,9 +425,7 @@ export const validateDocumentUpdate = <
             ignoreIfNoOldDocument,
             model,
             modelConfiguration,
-            get modelName() {
-                return modelName
-            },
+            modelName,
             models,
             get newDocument() {
                 return localNewDocument
@@ -527,9 +564,12 @@ export const validateDocumentUpdate = <
                             localNewDocument, localOldDocument, modelTypeContext
                         )
 
-                        modelName = localNewDocument[typeName] as string
-
                         setDocumentEnvironment()
+
+                        if (localNewDocument[typeName] !== modelName)
+                            return checkAsNewModel(
+                                localNewDocument[typeName] as string
+                            )
                     }
                 }
         // endregion
@@ -609,9 +649,12 @@ export const validateDocumentUpdate = <
                         localNewDocument, localOldDocument, modelTypeContext
                     )
 
-                    modelName = localNewDocument[typeName] as string
-
                     setDocumentEnvironment()
+
+                    if (localNewDocument[typeName] !== modelName)
+                        return checkAsNewModel(
+                            localNewDocument[typeName] as string
+                        )
                 }
             }
         // endregion

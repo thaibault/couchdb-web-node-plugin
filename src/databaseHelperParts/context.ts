@@ -125,18 +125,18 @@ export interface PropertyContext<
     modelConfiguration: BaseModelConfiguration<
         ObjectType, AdditionalDefinition
     >
-    /*
-        NOTE: Document create and update hooks may replace the checked
-        document and its model name, so "modelName" and "newDocument" have to
-        be read when needed (the context provides them via getters).
-    */
-    readonly modelName: string
+    modelName: string
     models: Models<
         ObjectType,
         AttachmentType,
         AdditionalDefinition,
         AdditionalPropertiesType
     >
+    /*
+        NOTE: Document create and update hooks may replace the checked
+        document, so "newDocument" has to be read when needed (the context
+        provides it via a getter).
+    */
     readonly newDocument: PartialFullDocument<
         ObjectType, AdditionalPropertiesType
     >
