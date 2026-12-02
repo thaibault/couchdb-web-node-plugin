@@ -152,8 +152,11 @@ export const createPropertyContentChecker = <
                         )
                     } catch (error) {
                         /*
-                            NOTE: A nested document requesting to ignore the
-                            whole update is not a type mismatch.
+                            NOTE: A nested document marked to be ignored if
+                            it has no old version (e.g. since it has been
+                            removed concurrently) is no type mismatch. Only
+                            this property is left out of the update, all
+                            other changes are kept.
                         */
                         if (
                             typeof (
@@ -162,7 +165,7 @@ export const createPropertyContentChecker = <
                             (error as {forbidden: string}).forbidden
                                 .startsWith('NoChange:')
                         )
-                            throw error
+                            return {newValue: undefined, changedPath}
 
                         const errorMessage = (
                             (

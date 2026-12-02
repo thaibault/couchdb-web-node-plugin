@@ -412,12 +412,16 @@ describe('databaseHelper', () => {
                 {entities: {Test: {}}},
                 'NoChange'
             ],
-            // Ignore updates for already removed nested documents.
+            /*
+                Ignoring an update of an already removed nested document
+                results in no change if nothing else changed.
+            */
             [
                 [
                     {
                         [typeName]: 'Test',
-                        a: {[specialNames.ignoreIfNoOldDocument]: true}
+                        a: {[specialNames.ignoreIfNoOldDocument]: true},
+                        z: 'z'
                     },
                     {[typeName]: 'Test', z: 'z'}
                 ],
@@ -2488,6 +2492,32 @@ describe('databaseHelper', () => {
                     fillUp: {[typeName]: 'Test', a: {b: 'b', c: 'c'}},
                     incremental: {a: {c: 'c'}},
                     replace: {[typeName]: 'Test', a: {c: 'c'}}
+                }
+            ],
+            /*
+                Updates of already removed nested documents are ignored while
+                all other changes are kept.
+            */
+            [
+                [
+                    {
+                        [typeName]: 'Test',
+                        a: {
+                            [specialNames.ignoreIfNoOldDocument]: true,
+                            b: 'b'
+                        },
+                        c: 'new'
+                    },
+                    {[typeName]: 'Test', c: 'old'}
+                ],
+                {entities: {
+                    Nested: {b: {nullable: true}},
+                    Test: {a: {type: 'Nested'}, c: {nullable: true}}
+                }},
+                {
+                    fillUp: {[typeName]: 'Test', c: 'new'},
+                    incremental: {c: 'new'},
+                    replace: {[typeName]: 'Test', c: 'new'}
                 }
             ]
         ]))(
