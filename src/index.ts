@@ -78,13 +78,12 @@ import {
     getConnectorOptions,
     getEffectiveURL, getPouchDBPlugin,
     initializeConnection,
-    isMatchingPassword,
     log,
     mayStripRepresentation,
     removeDeprecatedIndexes,
     waitWithTimeout
 } from './helper'
-import {restart, start, stop} from './server'
+import {isMatchingPassword, restart, start, stop} from './server'
 // endregion
 /**
  * Launches an application server und triggers all some pluginable hooks on
