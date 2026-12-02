@@ -55,8 +55,9 @@ import {
     checkModelType, determineOldModelMapping
 } from './databaseHelperParts/modelType'
 import type {
-    CheckPropertyContent, PropertyContext
+    CheckPropertyContent, DocumentContext
 } from './databaseHelperParts/context'
+import {runDocumentHooks} from './databaseHelperParts/document/hooks'
 import {
     createPropertyAccessChecker
 } from './databaseHelperParts/property/access'
@@ -416,13 +417,33 @@ export const validateDocumentUpdate = <
                 modelNames
             )
         }
-        // region property checks
-        const propertyContext: PropertyContext<
+        const specifiedPropertyNames = (
+            Object.keys(model) as Array<keyof PartialFullDocumentType>
+        )
+            .filter((name) =>
+                !specialPropertyNames.includes(name as keyof Type)
+            ) as Array<keyof ObjectType>
+        // region document context and property checks
+        /*
+            NOTE: Property checkers are created from this context, so it
+            provides them lazily.
+        */
+        const documentContext: DocumentContext<
             ObjectType,
             AttachmentType,
             AdditionalDefinition,
             AdditionalPropertiesType
         > = {
+            additionalPropertyDefinition,
+            get checkPropertyConstraints() {
+                return checkPropertyConstraints
+            },
+            get checkPropertyContent() {
+                return checkPropertyContent
+            },
+            get checkPropertyWriteableMutableNullable() {
+                return checkPropertyWriteableMutableNullable
+            },
             checkDocument,
             evaluate,
             getUpdateStrategy: () => updateStrategy,
@@ -430,6 +451,7 @@ export const validateDocumentUpdate = <
             model,
             modelConfiguration,
             modelName,
+            modelTypeContext,
             models,
             get newDocument() {
                 return localNewDocument
@@ -437,12 +459,23 @@ export const validateDocumentUpdate = <
             oldDocument: localOldDocument,
             parentNames,
             pathDescription,
+            get runCreatePropertyHook() {
+                return runCreatePropertyHook
+            },
+            get runUpdatePropertyHook() {
+                return runUpdatePropertyHook
+            },
             saveDateTimeAsNumber,
-            serialize
+            serialize,
+            setDocumentEnvironment,
+            setNewDocument: (document: PartialFullDocumentType) => {
+                localNewDocument = document
+            },
+            specifiedPropertyNames
         }
 
         const checkPropertyConstraints = createPropertyConstraintsChecker(
-            propertyContext,
+            documentContext,
             <Type extends PropertyValue>(
                 newValue: Type,
                 name: string,
@@ -460,19 +493,13 @@ export const validateDocumentUpdate = <
             AdditionalDefinition,
             AdditionalPropertiesType
         > = createPropertyContentChecker(
-            propertyContext, checkPropertyConstraints
+            documentContext, checkPropertyConstraints
         )
         const checkPropertyWriteableMutableNullable =
-            createPropertyAccessChecker(propertyContext)
+            createPropertyAccessChecker(documentContext)
         const {runCreatePropertyHook, runUpdatePropertyHook} =
-            createPropertyHooks(propertyContext, checkPropertyContent)
+            createPropertyHooks(documentContext, checkPropertyContent)
         // endregion
-        const specifiedPropertyNames = (
-            Object.keys(model) as Array<keyof PartialFullDocumentType>
-        )
-            .filter((name) =>
-                !specialPropertyNames.includes(name as keyof Type)
-            ) as Array<keyof ObjectType>
         // region migrate old model specific property names
         if (updateStrategy === 'migrate')
             for (const name of specifiedPropertyNames)
@@ -489,178 +516,12 @@ export const validateDocumentUpdate = <
                             delete localNewDocument[oldName]
                         }
         // endregion
-        // region run create document hook
-        if (!localOldDocument)
-            for (const type of [
-                specialNames.create.execution, specialNames.create.expression
-            ])
-                if (Object.prototype.hasOwnProperty.call(model, type)) {
-                    let result: null | PartialFullDocumentType | undefined
-                    try {
-                        result = evaluate<
-                            null | PartialFullDocumentType | undefined,
-                            CommonScope<
-                                ObjectType,
-                                PropertyValue,
-                                AttachmentType,
-                                AdditionalDefinition,
-                                AdditionalPropertiesType
-                            >
-                        >(
-                            model[type as '_createExpression'],
-                            type.endsWith('Expression'),
-                            {
-                                checkPropertyContent,
-
-                                model,
-                                modelName,
-                                type,
-
-                                newDocument: localNewDocument,
-                                oldDocument: localOldDocument,
-
-                                parentNames,
-                                pathDescription,
-
-                                updateStrategy,
-                                ignoreIfNoOldDocument
-                            }
-                        ).result
-                    } catch (error) {
-                        if (((error: unknown): error is EvaluationError =>
-                            Object.prototype.hasOwnProperty.call(
-                                error, 'compilation'
-                            )
-                        )(error))
-                            throwError(
-                                `Compilation: Hook "${type}" has invalid ` +
-                                `code "${error.code}" for document "` +
-                                `${modelName}": ` +
-                                `"${error.message ?? 'unknown'}"` +
-                                `${pathDescription}.`
-                            )
-
-                        if (((error: unknown): error is EvaluationError =>
-                            Object.prototype.hasOwnProperty.call(
-                                error, 'runtime'
-                            )
-                        )(error))
-                            throwError(
-                                `Runtime: Hook "${type}" has throw an error` +
-                                ` with code "${error.code}" for ` +
-                                `document "${modelName}": ` +
-                                `"${error.message ?? 'unknown'}"` +
-                                `${pathDescription}.`
-                            )
-
-                        if (!Object.prototype.hasOwnProperty.call(
-                            error, 'empty'
-                        ))
-                            throw error
-                    }
-
-                    if (![null, undefined].includes(result as null))
-                        // @ts-expect-error Typescript cannot determine.
-                        localNewDocument = result
-
-                    if (parentNames.length === 0) {
-                        checkModelType(
-                            localNewDocument, localOldDocument, modelTypeContext
-                        )
-
-                        setDocumentEnvironment(localNewDocument)
-
-                        if (localNewDocument[typeName] !== modelName)
-                            return checkAsNewModel(
-                                localNewDocument[typeName] as string
-                            )
-                    }
-                }
-        // endregion
-        // region run update document hook
-        for (const type of [
-            specialNames.update.execution, specialNames.update.expression
-        ])
-            if (Object.prototype.hasOwnProperty.call(model, type)) {
-                let result: null | PartialFullDocumentType | undefined
-                try {
-                    result = evaluate<
-                        null | PartialFullDocumentType,
-                        CommonScope<
-                            ObjectType,
-                            PropertyValue,
-                            AttachmentType,
-                            AdditionalDefinition,
-                            AdditionalPropertiesType
-                        >
-                    >(
-                        model[type as '_updateExpression'],
-                        type.endsWith('Expression'),
-                        {
-                            checkPropertyContent,
-
-                            model,
-                            modelName,
-                            type,
-
-                            newDocument: localNewDocument,
-                            oldDocument: localOldDocument,
-
-                            parentNames,
-                            pathDescription,
-
-                            updateStrategy,
-                            ignoreIfNoOldDocument
-                        }
-                    ).result
-                } catch (error) {
-                    if (((error: unknown): error is EvaluationError =>
-                        Object.prototype.hasOwnProperty.call(
-                            error, 'compilation'
-                        )
-                    )(error))
-                        throwError(
-                            `Compilation: Hook "${type}" has invalid ` +
-                            `code "${error.code}" for document ` +
-                            `"${modelName}": ` +
-                            `"${error.message ?? 'unknown'}"` +
-                            `${pathDescription}.`
-                        )
-
-                    if (((error: unknown): error is EvaluationError =>
-                        Object.prototype.hasOwnProperty.call(error, 'runtime')
-                    )(error))
-                        throwError(
-                            `Runtime: Hook "${type}" has throw an error ` +
-                            `with code "${error.code}" for document ` +
-                            `"${modelName}": ` +
-                            `"${error.message ?? 'unknown'}"` +
-                            `${pathDescription}.`
-                        )
-
-                    if (!Object.prototype.hasOwnProperty.call(
-                        error, 'empty'
-                    ))
-                        throw error
-                }
-
-                if (![undefined, null].includes(result as null))
-                    // @ts-expect-error Typescript cannot determine.
-                    localNewDocument = result
-
-                if (parentNames.length === 0) {
-                    checkModelType(
-                        localNewDocument, localOldDocument, modelTypeContext
-                    )
-
-                    setDocumentEnvironment(localNewDocument)
-
-                    if (localNewDocument[typeName] !== modelName)
-                        return checkAsNewModel(
-                            localNewDocument[typeName] as string
-                        )
-                }
-            }
+        // region run create and update document hooks
+        for (const operation of ['create', 'update'] as const) {
+            const newModelName = runDocumentHooks(documentContext, operation)
+            if (newModelName !== undefined)
+                return checkAsNewModel(newModelName)
+        }
         // endregion
         const additionalPropertyNames = additionalPropertyDefinition ?
             (Object.keys(localNewDocument) as Array<keyof ObjectType>).filter(

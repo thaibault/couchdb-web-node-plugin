@@ -29,6 +29,11 @@ import type {
     PropertyDefinition,
     UpdateStrategy
 } from '../type'
+
+import type {ModelTypeContext} from './modelType'
+import type {createPropertyAccessChecker} from './property/access'
+import type {createPropertyConstraintsChecker} from './property/constraints'
+import type {createPropertyHooks} from './property/hooks'
 // endregion
 export type PropertyValueOf<
     ObjectType extends object,
@@ -147,4 +152,70 @@ export interface PropertyContext<
     pathDescription: string
     saveDateTimeAsNumber: boolean
     serialize: (value: unknown) => string
+}
+/**
+ * Everything a document level check needs: the property context plus the
+ * property checkers created for the currently checked document.
+ */
+export interface DocumentContext<
+    ObjectType extends object,
+    AttachmentType extends Attachment,
+    AdditionalDefinition extends object,
+    AdditionalPropertiesType
+> extends PropertyContext<
+    ObjectType,
+    AttachmentType,
+    AdditionalDefinition,
+    AdditionalPropertiesType
+> {
+    additionalPropertyDefinition: (
+        PropertyDefinition<AdditionalPropertiesType, AdditionalDefinition> |
+        undefined
+    )
+    checkPropertyConstraints: ReturnType<
+        typeof createPropertyConstraintsChecker<
+            ObjectType,
+            AttachmentType,
+            AdditionalDefinition,
+            AdditionalPropertiesType
+        >
+    >
+    checkPropertyContent: CheckPropertyContent<
+        ObjectType,
+        AttachmentType,
+        AdditionalDefinition,
+        AdditionalPropertiesType
+    >
+    checkPropertyWriteableMutableNullable: ReturnType<
+        typeof createPropertyAccessChecker<
+            ObjectType,
+            AttachmentType,
+            AdditionalDefinition,
+            AdditionalPropertiesType
+        >
+    >
+    modelTypeContext: ModelTypeContext<ObjectType, AdditionalDefinition>
+    runCreatePropertyHook: ReturnType<
+        typeof createPropertyHooks<
+            ObjectType,
+            AttachmentType,
+            AdditionalDefinition,
+            AdditionalPropertiesType
+        >
+    >['runCreatePropertyHook']
+    runUpdatePropertyHook: ReturnType<
+        typeof createPropertyHooks<
+            ObjectType,
+            AttachmentType,
+            AdditionalDefinition,
+            AdditionalPropertiesType
+        >
+    >['runUpdatePropertyHook']
+    setDocumentEnvironment: (
+        document: PartialFullDocument<ObjectType, AdditionalPropertiesType>
+    ) => void
+    setNewDocument: (
+        document: PartialFullDocument<ObjectType, AdditionalPropertiesType>
+    ) => void
+    specifiedPropertyNames: Array<keyof ObjectType>
 }
