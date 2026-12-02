@@ -119,10 +119,17 @@ describe('helper', (): void => {
     ): Promise<void> => {
         const putDocuments: Array<Mapping<unknown>> = []
         let getError: unknown = null
-        let putError: unknown = null
+        let putError: Error | null = null
         const connection = {
             get: (): Promise<unknown> =>
                 getError ?
+                    /*
+                        NOTE: Mimics PouchDB which rejects with plain error
+                        objects like '{name: "not_found"}'.
+                    */
+                    /* eslint-disable-next-line
+                        @typescript-eslint/prefer-promise-reject-errors
+                    */
                     Promise.reject(getError) :
                     Promise.resolve({_id: '_design/test', _rev: '1-a'}),
             put: (document: Mapping<unknown>): Promise<unknown> => {
@@ -158,6 +165,7 @@ describe('helper', (): void => {
             connection, 'test', {data: 'data'}, 'Description'
         )).rejects.toThrow(/^Description couldn't be installed\/updated: /)
     })
+    /* eslint-disable camelcase -- CouchDB "_users" document fields. */
     testEachResolvedPromiseAgainstSameExpectation<typeof isMatchingPassword>(
         'isMatchingPassword',
         isMatchingPassword,
@@ -235,6 +243,7 @@ describe('helper', (): void => {
             'secret'
         ]
     )
+    /* eslint-enable camelcase */
     test('waitWithTimeout', async (): Promise<void> => {
         await expect(waitWithTimeout(
             new Promise<void>(NOOP), .01, 'never resolving promise'
@@ -283,7 +292,7 @@ describe('helper', (): void => {
     })
     test('initializeConnection', async (): Promise<void> => {
         const calls: Array<string> = []
-        let allDocsError: unknown = null
+        let allDocsError: Error | null = null
         class Connector {
             parameters: Array<unknown>
             /**
@@ -1042,12 +1051,10 @@ describe('helper', (): void => {
                 )
             )).toStrictEqual(expected)
 
+        const invalidEntities: Partial<ModelConfiguration> =
+            {entities: {a: {}}}
         expect((): Models => applyModelsInheritance(
-            extend(
-                true,
-                copy(modelConfiguration),
-                {entities: {a: {}}} as Partial<ModelConfiguration>
-            )
+            extend(true, copy(modelConfiguration), invalidEntities)
         )).toThrow()
 
         expect(applyModelsInheritance(

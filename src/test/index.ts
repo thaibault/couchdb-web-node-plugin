@@ -293,8 +293,10 @@ describe('index', (): void => {
         ): Promise<void> => {
             const calls: Array<string> = []
             const storedCredentials = {
+                // eslint-disable-next-line camelcase
                 derived_key: '42ae3fca566a7f38dfe9f3090a5d741ead5e9ec0',
                 iterations: 10,
+                // eslint-disable-next-line camelcase
                 password_scheme: 'pbkdf2',
                 salt: 'salt2'
             }
