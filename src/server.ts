@@ -486,8 +486,13 @@ export const initializeExpress = async (
 
                 const {docs: [document]} = await request.db.find({
                     fields: [specialNames.type],
-                    selector: {[specialNames.id]: request.query.id}
+                    selector: {[specialNames.id]: request.params.id}
                 })
+                // NOTE: Not existing documents are reported by the database.
+                if (!(document as Partial<Document> | undefined)) {
+                    next()
+                    return
+                }
 
                 try {
                     /*
