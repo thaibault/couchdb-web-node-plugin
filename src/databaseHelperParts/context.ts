@@ -194,6 +194,10 @@ export interface DocumentContext<
             AdditionalPropertiesType
         >
     >
+    isDefinedPropertyValue: (
+        name: keyof ObjectType,
+        document?: PartialFullDocument<ObjectType, AdditionalPropertiesType>
+    ) => boolean
     modelTypeContext: ModelTypeContext<ObjectType, AdditionalDefinition>
     runCreatePropertyHook: ReturnType<
         typeof createPropertyHooks<
@@ -217,5 +221,6 @@ export interface DocumentContext<
     setNewDocument: (
         document: PartialFullDocument<ObjectType, AdditionalPropertiesType>
     ) => void
+    setUpdateStrategy: (updateStrategy: UpdateStrategy) => void
     specifiedPropertyNames: Array<keyof ObjectType>
 }

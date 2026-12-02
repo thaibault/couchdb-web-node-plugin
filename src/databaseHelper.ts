@@ -23,14 +23,11 @@ import type {
     CheckedDocumentResult,
     Document,
     EvaluationResult,
-    FileDefinition,
-    FullAttachment,
     Model,
     Models,
     PartialFullDocument,
     PropertyDefinition,
     SecuritySettings,
-    StubAttachment,
     UpdateStrategy,
     UserContext, Type
 } from './type'
@@ -42,7 +39,6 @@ import {
 import {
     createGenericHelpers,
     evaluate as evaluateExpression,
-    fileNameMatchesModelType,
     getDateTime
 } from './databaseHelperParts/generic'
 import {
@@ -58,6 +54,7 @@ import {
     checkDocumentConstraints
 } from './databaseHelperParts/document/constraints'
 import {checkGivenData} from './databaseHelperParts/document/givenData'
+import {checkPresence} from './databaseHelperParts/document/presence'
 import {runDocumentHooks} from './databaseHelperParts/document/hooks'
 import {
     createPropertyAccessChecker
@@ -446,6 +443,7 @@ export const validateDocumentUpdate = <
             evaluate,
             getUpdateStrategy: () => updateStrategy,
             ignoreIfNoOldDocument,
+            isDefinedPropertyValue,
             model,
             modelConfiguration,
             modelName,
@@ -468,6 +466,9 @@ export const validateDocumentUpdate = <
             setDocumentEnvironment,
             setNewDocument: (document: PartialFullDocumentType) => {
                 localNewDocument = document
+            },
+            setUpdateStrategy: (strategy: UpdateStrategy) => {
+                updateStrategy = strategy
             },
             specifiedPropertyNames
         }
@@ -521,270 +522,7 @@ export const validateDocumentUpdate = <
                 return checkAsNewModel(newModelName)
         }
         // endregion
-        const additionalPropertyNames = additionalPropertyDefinition ?
-            (Object.keys(localNewDocument) as Array<keyof ObjectType>).filter(
-                (name: keyof ObjectType): boolean =>
-                    !specifiedPropertyNames.includes(name)
-            ) :
-            [] as Array<keyof ObjectType>
-        for (const name of specifiedPropertyNames.concat(
-            additionalPropertyNames
-        ))
-            // region run hooks and check for presence of needed data
-            if (specialNames.attachment === name)
-                // region attachment
-                for (const [type, property] of Object.entries(
-                    model[specialNames.attachment] as
-                        FileDefinition<
-                            AttachmentType, AdditionalDefinition
-                        >
-                )) {
-                    if (!localNewDocument[specialNames.attachment])
-                        localNewDocument[specialNames.attachment] = {}
-
-                    if (
-                        localOldDocument &&
-                        !Object.prototype.hasOwnProperty.call(
-                            localOldDocument, name
-                        )
-                    )
-                        localOldDocument[specialNames.attachment] = {}
-
-                    const newAttachments =
-                        localNewDocument[specialNames.attachment] as Attachments
-
-                    const newFileNames: Array<keyof Attachments> =
-                        Object.keys(newAttachments)
-                            .filter((fileName: string): boolean =>
-                                (
-                                    newAttachments[fileName] as FullAttachment
-                                ).data !== null &&
-                                fileNameMatchesModelType(
-                                    type,
-                                    fileName,
-                                    property as FileDefinition<
-                                        AttachmentType,
-                                        AdditionalDefinition
-                                    >
-                                )
-                            )
-
-                    let oldFileNames: Array<string> = []
-                    if (localOldDocument) {
-                        const oldAttachments =
-                            localOldDocument[name] as Attachments
-                        oldFileNames = Object.keys(oldAttachments)
-                            .filter((fileName: string): boolean =>
-                                !(
-                                    Object.prototype.hasOwnProperty.call(
-                                        newAttachments, fileName
-                                    ) &&
-                                    Object.prototype.hasOwnProperty.call(
-                                        newAttachments[fileName], 'data'
-                                    ) &&
-                                    (
-                                        newAttachments[fileName] as
-                                            FullAttachment
-                                    ).data === null
-                                ) &&
-                                Boolean(oldAttachments[fileName]) &&
-                                (
-                                    Object.prototype.hasOwnProperty.call(
-                                        oldAttachments[fileName], 'data'
-                                    ) &&
-                                    (oldAttachments[fileName] as
-                                        FullAttachment
-                                    ).data !== null ||
-                                    Object.prototype.hasOwnProperty.call(
-                                        oldAttachments[fileName], 'stub'
-                                    ) &&
-                                    Boolean((oldAttachments[fileName] as
-                                        StubAttachment
-                                    ).digest)
-                                ) &&
-                                fileNameMatchesModelType(
-                                    type,
-                                    fileName,
-                                    property as FileDefinition<
-                                        AttachmentType,
-                                        AdditionalDefinition
-                                    >
-                                )
-                            )
-                    }
-
-                    const propertyDefinition = property as
-                        PropertyDefinition<
-                            AttachmentType, AdditionalDefinition
-                        >
-                    updateStrategy =
-                        propertyDefinition.updateStrategy ||
-                        updateStrategy
-
-                    for (const fileName of newFileNames)
-                        runCreatePropertyHook<AttachmentType>(
-                            propertyDefinition,
-                            localNewDocument,
-                            localOldDocument && localOldDocument[name] ?
-                                localOldDocument[name] :
-                                null,
-                            fileName,
-                            newAttachments
-                        )
-
-                    for (const fileName of newFileNames)
-                        runUpdatePropertyHook<AttachmentType>(
-                            propertyDefinition,
-                            localNewDocument,
-                            localOldDocument && localOldDocument[name] ?
-                                localOldDocument[name] :
-                                null,
-                            fileName,
-                            newAttachments
-                        )
-
-                    if (typeof propertyDefinition.default === 'undefined') {
-                        if (!(
-                            propertyDefinition.nullable ||
-                            newFileNames.length > 0 ||
-                            oldFileNames.length > 0
-                        ))
-                            throwError(
-                                'AttachmentMissing: Missing attachment for ' +
-                                `type "${type}"${pathDescription}.`
-                            )
-
-                        if (
-                            updateStrategy === 'fillUp' &&
-                            newFileNames.length === 0 &&
-                            oldFileNames.length > 0
-                        )
-                            for (const fileName of oldFileNames)
-                                if (newAttachments[fileName] === null)
-                                    changedPath = parentNames.concat(
-                                        name, fileName, 'file removed'
-                                    )
-                                else
-                                    // @ts-expect-error Existing old file name
-                                    newAttachments[fileName] = ((
-                                        localOldDocument
-                                    )[name] as Attachments)[fileName]
-                    } else if (newFileNames.length === 0)
-                        if (oldFileNames.length === 0) {
-                            for (
-                                const fileName in propertyDefinition.default
-                            )
-                                if (Object.prototype.hasOwnProperty.call(
-                                    propertyDefinition.default, fileName
-                                )) {
-                                    newAttachments[fileName] =
-                                        propertyDefinition.default[
-                                            fileName
-                                        ] as AttachmentType
-                                    changedPath = parentNames.concat(
-                                        name, type, 'add default file'
-                                    )
-                                }
-                        } else if (updateStrategy === 'fillUp')
-                            for (const fileName of oldFileNames)
-                                // @ts-expect-error Existing old file name
-                                newAttachments[fileName] = ((
-                                    localOldDocument
-                                )[name] as Attachments)[fileName]
-                }
-                // endregion
-            else {
-                const propertyDefinition = (
-                    specifiedPropertyNames.includes(name) ?
-                        model[name] :
-                        additionalPropertyDefinition
-                ) as PropertyDefinition<
-                    ValueOf<ObjectType>, AdditionalDefinition
-                >
-                updateStrategy =
-                    propertyDefinition.updateStrategy || updateStrategy
-
-                runCreatePropertyHook<ValueOf<ObjectType>>(
-                    propertyDefinition,
-                    localNewDocument,
-                    localOldDocument,
-                    name
-                )
-                runUpdatePropertyHook<ValueOf<ObjectType>>(
-                    propertyDefinition,
-                    localNewDocument,
-                    localOldDocument,
-                    name
-                )
-
-                if ([null, undefined].includes(
-                    propertyDefinition.default as null
-                )) {
-                    if (!(
-                        propertyDefinition.nullable ||
-                        (
-                            Object.prototype.hasOwnProperty.call(
-                                localNewDocument, name
-                            ) &&
-                            localNewDocument[name] !== undefined ||
-                            localOldDocument &&
-                            Object.prototype.hasOwnProperty.call(
-                                localOldDocument, name
-                            ) &&
-                            updateStrategy !== 'replace'
-                        ) ||
-                        parentNames.length > 0 &&
-                        name === typeName
-                    ))
-                        throwError(
-                            `MissingProperty: Missing property ` +
-                            `"${String(name)}"${pathDescription}.`
-                        )
-
-                    if (
-                        (
-                            !Object.prototype.hasOwnProperty.call(
-                                localNewDocument, name
-                            ) ||
-                            localNewDocument[name] === undefined
-                        ) &&
-                        localOldDocument &&
-                        Object.prototype.hasOwnProperty.call(
-                            localOldDocument, name
-                        )
-                    )
-                        if (updateStrategy === 'fillUp')
-                            localNewDocument[name] = localOldDocument[name]
-                        else if (updateStrategy === 'replace')
-                            changedPath = parentNames.concat(
-                                String(name), 'property removed'
-                            )
-                } else if (!isDefinedPropertyValue(name, localNewDocument))
-                    if (localOldDocument) {
-                        if (
-                            localNewDocument[name] !== null &&
-                            updateStrategy === 'fillUp'
-                        )
-                            localNewDocument[name] = localOldDocument[name]
-                        else if (updateStrategy === 'migrate') {
-                            localNewDocument[name] =
-                                propertyDefinition.default as
-                                    typeof localNewDocument[keyof ObjectType]
-                            changedPath = parentNames.concat(
-                                String(name), 'migrate default value'
-                            )
-                        }
-                    } else {
-                        localNewDocument[name] =
-                            propertyDefinition.default as
-                                typeof localNewDocument[keyof ObjectType]
-
-                        changedPath = changedPath.concat(
-                            String(name), 'add default value'
-                        )
-                    }
-            }
-            // endregion
+        changedPath = checkPresence(documentContext, changedPath)
 
         changedPath = checkGivenData(documentContext, changedPath)
         checkDocumentConstraints(documentContext)
