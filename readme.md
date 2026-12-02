@@ -236,25 +236,46 @@ Frequently used property options:
   expressions to validate or compute values.<!--deDE:"constraintExpression", "createExpression", "updateExpression": JavaScript-Ausdrücke zum Validieren oder Berechnen von Werten.--><!--frFR:"constraintExpression", "createExpression", "updateExpression": Expressions JavaScript pour valider ou calculer des valeurs.-->
 - "roles": Read and write permissions for a single property, see
   "Permissions" below.<!--deDE:"roles": Lese- und Schreibrechte für eine einzelne Eigenschaft, siehe "Berechtigungen" unten.--><!--frFR:"roles": Droits de lecture et d'écriture pour une seule propriété, voir "Autorisations" ci-dessous.-->
-- "index": Creates a database index for the property.<!--deDE:"index": Legt einen Datenbankindex für die Eigenschaft an.--><!--frFR:"index": Crée un index de base de données pour la propriété.-->
+- "index": Every property of a public model holding a single value gets a
+  database index by default. "false" excludes a property, "true" forces an
+  index, e.g. for arrays.<!--deDE:"index": Jede Eigenschaft eines öffentlichen Modells mit einem einzelnen Wert erhält standardmäßig einen Datenbankindex. "false" schließt eine Eigenschaft aus, "true" erzwingt einen Index, z. B. für Arrays.--><!--frFR:"index": Chaque propriété d'un modèle public contenant une seule valeur reçoit par défaut un index de base de données. "false" exclut une propriété, "true" force un index, par exemple pour les tableaux.-->
 
-The predefined abstract models "_timeTrackable" (creation and update time),
-"_userTrackable" (last editing user), "_interval" and "_location" can be
-extended via "_extends". JSON files in the folder "migration" are written to
-the database on startup, e.g. to provide initial documents.
+The predefined abstract models can be extended via "_extends":
 <!--deDE:
-    Die vordefinierten abstrakten Modelle "_timeTrackable" (Erstellungs- und
-    Änderungszeit), "_userTrackable" (letzter bearbeitender Benutzer),
-    "_interval" und "_location" lassen sich über "_extends" erweitern.
-    JSON-Dateien im Ordner "migration" werden beim Start in die Datenbank
-    geschrieben, z. B. um initiale Dokumente bereitzustellen.
+    Die vordefinierten abstrakten Modelle lassen sich über "_extends"
+    erweitern:
+-->
+<!--frFR:Les modèles abstraits prédéfinis peuvent être étendus via "_extends":-->
+
+- "_timeTrackable": Creation and update time.<!--deDE:"_timeTrackable": Erstellungs- und Änderungszeit.--><!--frFR:"_timeTrackable": Dates de création et de modification.-->
+- "_userTrackable": Last editing user.<!--deDE:"_userTrackable": Letzter bearbeitender Benutzer.--><!--frFR:"_userTrackable": Dernier utilisateur ayant modifié.-->
+- "_interval": "start" and "end" time, "start" must not be after "end".<!--deDE:"_interval": Start- und Endzeit ("start" und "end"), "start" darf nicht nach "end" liegen.--><!--frFR:"_interval": Heures de début et de fin ("start" et "end"), "start" ne doit pas être après "end".-->
+- "_location": "latitude" and "longitude".<!--deDE:"_location": Breiten- und Längengrad ("latitude" und "longitude").--><!--frFR:"_location": Latitude et longitude ("latitude" et "longitude").-->
+- "_stringMapping": Object with arbitrary keys and string values.<!--deDE:"_stringMapping": Objekt mit beliebigen Schlüsseln und String-Werten.--><!--frFR:"_stringMapping": Objet avec des clés arbitraires et des valeurs de type chaîne.-->
+- "_expressionMapping": Like "_stringMapping", but every value has to be a
+  valid template string.<!--deDE:"_expressionMapping": Wie "_stringMapping", aber jeder Wert muss ein gültiger Template-String sein.--><!--frFR:"_expressionMapping": Comme "_stringMapping", mais chaque valeur doit être une chaîne de modèle valide.-->
+- "_materializedView": Base for materialized view documents, see below.<!--deDE:"_materializedView": Basis für Dokumente materialisierter Sichten, siehe unten.--><!--frFR:"_materializedView": Base des documents de vues matérialisées, voir ci-dessous.-->
+
+On startup, the plugin processes the folder "migration". Every JSON file is
+written to the database, e.g. to provide initial documents. A file holding a
+single document without "_id" uses its file name as id. Every JavaScript file
+is run as a migration script. Subfolders named "debug" or "deprecated" are
+skipped unless "debug" is enabled.
+<!--deDE:
+    Beim Start verarbeitet das Plugin den Ordner "migration". Jede JSON-Datei
+    wird in die Datenbank geschrieben, z. B. um initiale Dokumente
+    bereitzustellen. Eine Datei mit einem einzelnen Dokument ohne "_id"
+    verwendet ihren Dateinamen als ID. Jede JavaScript-Datei wird als
+    Migrationsskript ausgeführt. Unterordner mit dem Namen "debug" oder
+    "deprecated" werden übersprungen, sofern "debug" nicht aktiviert ist.
 -->
 <!--frFR:
-    Les modèles abstraits prédéfinis "_timeTrackable" (dates de création et de
-    modification), "_userTrackable" (dernier utilisateur ayant modifié),
-    "_interval" et "_location" peuvent être étendus via "_extends". Les
-    fichiers JSON du dossier "migration" sont écrits dans la base de données
-    au démarrage, par exemple pour fournir des documents initiaux.
+    Au démarrage, le plugin traite le dossier "migration". Chaque fichier
+    JSON est écrit dans la base de données, par exemple pour fournir des
+    documents initiaux. Un fichier contenant un seul document sans "_id"
+    utilise son nom de fichier comme identifiant. Chaque fichier JavaScript
+    est exécuté comme script de migration. Les sous-dossiers nommés "debug"
+    ou "deprecated" sont ignorés, sauf si "debug" est activé.
 -->
 
 <!--|deDE:Berechtigungen-->
@@ -264,20 +285,23 @@ the database on startup, e.g. to provide initial documents.
 "_roles" on a model and "roles" on a property either list roles for read and
 write at once (a string or an array) or separately via "read" and "write".
 "_admin" may always write, "_admin", "readonlyadmin" and "readonlymember"
-may always read ("readonlymember" except design documents).
+may always read ("readonlymember" except design documents). A model without
+"_roles" (neither its own nor inherited) is restricted to these roles.
 <!--deDE:
     "_roles" an einem Modell und "roles" an einer Eigenschaft listen Rollen
     entweder gemeinsam für Lesen und Schreiben (ein String oder ein Array)
     oder getrennt über "read" und "write" auf. "_admin" darf immer
     schreiben, "_admin", "readonlyadmin" und "readonlymember" dürfen immer
-    lesen ("readonlymember" außer Design-Dokumente).
+    lesen ("readonlymember" außer Design-Dokumente). Ein Modell ohne
+    "_roles" (weder eigene noch geerbte) ist auf diese Rollen beschränkt.
 -->
 <!--frFR:
     "_roles" sur un modèle et "roles" sur une propriété listent les rôles
     soit ensemble pour la lecture et l'écriture (une chaîne ou un tableau),
     soit séparément via "read" et "write". "_admin" peut toujours écrire,
     "_admin", "readonlyadmin" et "readonlymember" peuvent toujours lire
-    ("readonlymember" sauf les documents de conception).
+    ("readonlymember" sauf les documents de conception). Un modèle sans
+    "_roles" (ni propres ni hérités) est réservé à ces rôles.
 -->
 
 Every property present in a document is authorized on its own. A property
@@ -324,9 +348,7 @@ The whole document is checked, not only changed properties, and every
 document contains "_id", "-type" and usually "_rev". These fall back to
 "_roles" as well, so in practice a user needs the model's roles anyway. To
 grant a property to roles without model access, add them to the special
-properties and to every other property present in the document, too. Reads
-via "_all_docs", "_changes" and "_find" are authorized per whole document,
-single properties are not filtered out.
+properties and to every other property present in the document, too.
 <!--deDE:
     Geprüft wird das gesamte Dokument, nicht nur geänderte Eigenschaften, und
     jedes Dokument enthält "_id", "-type" und meist "_rev". Diese fallen
@@ -334,9 +356,6 @@ single properties are not filtered out.
     ohnehin die Rollen des Modells. Um eine Eigenschaft für Rollen ohne
     Modellzugriff freizugeben, müssen sie auch den Spezialeigenschaften und
     allen anderen im Dokument vorhandenen Eigenschaften hinzugefügt werden.
-    Lesezugriffe über "_all_docs", "_changes" und "_find" werden pro
-    gesamtem Dokument autorisiert, einzelne Eigenschaften werden nicht
-    herausgefiltert.
 -->
 <!--frFR:
     C'est le document entier qui est vérifié, pas seulement les propriétés
@@ -345,9 +364,32 @@ single properties are not filtered out.
     utilisateur a de toute façon besoin des rôles du modèle. Pour accorder
     une propriété à des rôles sans accès au modèle, il faut les ajouter
     aussi aux propriétés spéciales et à toutes les autres propriétés
-    présentes dans le document. Les lectures via "_all_docs", "_changes" et
-    "_find" sont autorisées par document entier, les propriétés
-    individuelles ne sont pas filtrées.
+    présentes dans le document.
+-->
+
+Writes are authorized by every database server. Read permissions are only
+enforced by the in-process "express-pouchdb" server. It authorizes single
+documents, attachments and the results of "_all_docs", "_changes" and
+"_find" per whole document, single properties are not filtered out. With
+CouchDB or "pouchdb-server", reads are only limited by the database's
+"security" settings.
+<!--deDE:
+    Schreibzugriffe werden von jedem Datenbankserver autorisiert.
+    Leserechte setzt nur der im Prozess laufende "express-pouchdb"-Server
+    durch. Er autorisiert einzelne Dokumente, Anhänge und die Ergebnisse von
+    "_all_docs", "_changes" und "_find" pro gesamtem Dokument, einzelne
+    Eigenschaften werden nicht herausgefiltert. Mit CouchDB oder
+    "pouchdb-server" sind Lesezugriffe nur durch die "security"-Einstellungen
+    der Datenbank beschränkt.
+-->
+<!--frFR:
+    Les écritures sont autorisées par chaque serveur de base de données. Les
+    droits de lecture ne sont appliqués que par le serveur "express-pouchdb"
+    exécuté dans le processus. Il autorise les documents individuels, les
+    pièces jointes et les résultats de "_all_docs", "_changes" et "_find"
+    par document entier, les propriétés individuelles ne sont pas filtrées.
+    Avec CouchDB ou "pouchdb-server", les lectures ne sont limitées que par
+    les paramètres "security" de la base de données.
 -->
 
 ```JSON
@@ -384,88 +426,161 @@ document, since "_id" and "-type" require "editor" or "reader". A user owning
 Foreign key management
 ----------------------
 
-The plugin provides a foreign key management for PouchDB. It allows to define
-foreign keys in the model specification and automatically checks the
-existence of the referenced documents when creating or updating documents. It
-also provides a way to automatically delete or update the referenced
-documents when the referencing document is deleted or updated.
+A property of type "foreignKey:&lt;Model&gt;" (or an array of them) holds
+the id of a document of the given model. Writes only check that the value
+has the type of the referenced model's id, not that the referenced document
+exists. Instead, the plugin removes references to documents which don't
+exist (anymore). It sets a single reference to "null" and removes the id from
+an array of references.
 <!--deDE:
-    Das Plugin bietet eine Fremdschlüsselverwaltung für PouchDB. Fremdschlüssel
-    werden in der Modellspezifikation definiert, und beim Anlegen oder
-    Aktualisieren von Dokumenten wird automatisch geprüft, ob die
-    referenzierten Dokumente existieren. Außerdem können referenzierte
-    Dokumente automatisch gelöscht oder aktualisiert werden, wenn das
-    referenzierende Dokument gelöscht oder aktualisiert wird.
+    Eine Eigenschaft vom Typ "foreignKey:&lt;Model&gt;" (oder ein Array davon)
+    enthält die ID eines Dokuments des angegebenen Modells. Beim Schreiben
+    wird nur geprüft, ob der Wert den Typ der ID des referenzierten Modells
+    hat, nicht ob das referenzierte Dokument existiert. Stattdessen entfernt
+    das Plugin Referenzen auf Dokumente, die nicht (mehr) existieren. Eine
+    einzelne Referenz wird auf "null" gesetzt, aus einem Array von Referenzen
+    wird die ID entfernt.
 -->
 <!--frFR:
-    Le plugin fournit une gestion des clés étrangères pour PouchDB. Les clés
-    étrangères sont définies dans la spécification du modèle, et l'existence
-    des documents référencés est vérifiée automatiquement lors de la création
-    ou de la mise à jour de documents. Il permet également de supprimer ou de
-    mettre à jour automatiquement les documents référencés lorsque le document
-    référençant est supprimé ou mis à jour.
+    Une propriété de type "foreignKey:&lt;Model&gt;" (ou un tableau de
+    celles-ci) contient l'identifiant d'un document du modèle indiqué. Lors
+    de l'écriture, seul le type de la valeur est vérifié par rapport à celui
+    de l'identifiant du modèle référencé, pas l'existence du document
+    référencé. À la place, le plugin supprime les références vers des
+    documents qui n'existent pas (ou plus). Une référence simple est mise à
+    "null", l'identifiant est retiré d'un tableau de références.
 -->
 
 <!--|deDE:Initialisierung-->
 <!--|frFR:Initialisation-->
 ### Initialization
 
-During application start the plugin analyzes the model specification and
-creates a map of model types to properties that are defined as foreign keys
-and which model type they reference.
+During application start the plugin determines from the model specification
+which properties of which model are foreign keys, including nested ones. It
+then checks every document holding references. Dangling references are
+removed, all others are stored in an internal map from each referenced
+document to the documents referencing it.
 <!--deDE:
-    Beim Start der Anwendung analysiert das Plugin die Modellspezifikation und
-    erstellt eine Zuordnung von Modelltypen zu den Eigenschaften, die als
-    Fremdschlüssel definiert sind, und zu dem Modelltyp, den sie
-    referenzieren.
+    Beim Start der Anwendung ermittelt das Plugin aus der
+    Modellspezifikation, welche Eigenschaften welches Modells Fremdschlüssel
+    sind, auch verschachtelte. Anschließend prüft es jedes Dokument mit
+    Referenzen. Verwaiste Referenzen werden entfernt, alle anderen werden in
+    einer internen Zuordnung von jedem referenzierten Dokument zu den
+    Dokumenten, die es referenzieren, gespeichert.
 -->
 <!--frFR:
-    Au démarrage de l'application, le plugin analyse la spécification du
-    modèle et crée une table associant les types de modèles aux propriétés
-    définies comme clés étrangères et au type de modèle qu'elles référencent.
+    Au démarrage de l'application, le plugin détermine à partir de la
+    spécification du modèle quelles propriétés de quel modèle sont des clés
+    étrangères, y compris les propriétés imbriquées. Il vérifie ensuite
+    chaque document contenant des références. Les références orphelines sont
+    supprimées, toutes les autres sont enregistrées dans une table interne
+    associant chaque document référencé aux documents qui le référencent.
 -->
 
-It then goes through all documents having referencing properties and checks
-if the referenced documents exist. If not, it deletes the reference and if
-yes, it stores the reference in an internal map of referenced documents to
-referencing documents.
+<!--|deDE:Laufzeit-->
+<!--|frFR:Exécution-->
+### Runtime
+
+Two changes streams keep the references consistent afterwards:
+<!--deDE:Danach halten zwei Änderungsströme die Referenzen konsistent:-->
+<!--frFR:Ensuite, deux flux de modifications maintiennent les références cohérentes:-->
+
+- When a referencing document is created, updated or deleted, the internal
+  map is updated accordingly.<!--deDE:Wird ein referenzierendes Dokument angelegt, aktualisiert oder gelöscht, wird die interne Zuordnung entsprechend aktualisiert.--><!--frFR:Lorsqu'un document référençant est créé, mis à jour ou supprimé, la table interne est mise à jour en conséquence.-->
+- When a referenced document is deleted, the references to it are removed
+  from all referencing documents.<!--deDE:Wird ein referenziertes Dokument gelöscht, werden die Referenzen darauf aus allen referenzierenden Dokumenten entfernt.--><!--frFR:Lorsqu'un document référencé est supprimé, les références vers celui-ci sont retirées de tous les documents référençants.-->
+
+A reference to a document that doesn't exist, written while the application
+runs, stays until the next start.
 <!--deDE:
-    Anschließend durchläuft es alle Dokumente mit referenzierenden
-    Eigenschaften und prüft, ob die referenzierten Dokumente existieren. Falls
-    nicht, wird die Referenz gelöscht, falls ja, wird sie in einer internen
-    Zuordnung von referenzierten zu referenzierenden Dokumenten gespeichert.
+    Eine Referenz auf ein nicht existierendes Dokument, die während der
+    Laufzeit geschrieben wird, bleibt bis zum nächsten Start bestehen.
 -->
 <!--frFR:
-    Il parcourt ensuite tous les documents ayant des propriétés de référence
-    et vérifie si les documents référencés existent. Si ce n'est pas le cas,
-    la référence est supprimée, sinon elle est enregistrée dans une table
-    interne associant les documents référencés aux documents référençants.
+    Une référence vers un document inexistant, écrite pendant l'exécution de
+    l'application, subsiste jusqu'au prochain démarrage.
 -->
 
-<!--|deDE:Anlegen und Aktualisieren von Dokumenten-->
-<!--|frFR:Création et mise à jour de documents-->
-### Document creation and update
+<!--|deDE:Materialisierte Sichten-->
+<!--|frFR:Vues matérialisées-->
+Materialized views
+------------------
 
-When creating or updating a document, the plugin checks if the document has
-referencing properties. If yes, it checks if the referenced documents exist.
-If not, it deletes the reference and if yes, it stores the reference in the
-internal map of referenced documents to referencing documents. It also
-removes references from the internal map if they are no longer present.
+"materializedViews" maps the id of a view document to its properties. Each
+property has a Mango "query". On startup the plugin runs every query and
+writes the view document with the view's name as "_id" and "-type". Each
+property holds the found documents or, if given, the result of
+"initialMapperExpression", which gets the found documents as "data". The
+data model therefore needs a model with the view's name, e.g. extending
+"_materializedView", which only grants access to the built-in roles.
 <!--deDE:
-    Beim Anlegen oder Aktualisieren eines Dokuments prüft das Plugin, ob das
-    Dokument referenzierende Eigenschaften hat. Falls ja, prüft es, ob die
-    referenzierten Dokumente existieren. Falls nicht, wird die Referenz
-    gelöscht, falls ja, wird sie in der internen Zuordnung von referenzierten
-    zu referenzierenden Dokumenten gespeichert. Nicht mehr vorhandene
-    Referenzen werden außerdem aus der internen Zuordnung entfernt.
+    "materializedViews" ordnet der ID eines Sichtdokuments dessen
+    Eigenschaften zu. Jede Eigenschaft hat eine Mango-Abfrage "query". Beim
+    Start führt das Plugin jede Abfrage aus und schreibt das Sichtdokument
+    mit dem Namen der Sicht als "_id" und "-type". Jede Eigenschaft enthält
+    die gefundenen Dokumente oder, falls angegeben, das Ergebnis von
+    "initialMapperExpression", das die gefundenen Dokumente als "data"
+    erhält. Das Datenmodell benötigt daher ein Modell mit dem Namen der
+    Sicht, z. B. als Erweiterung von "_materializedView", das nur den
+    eingebauten Rollen Zugriff gewährt.
 -->
 <!--frFR:
-    Lors de la création ou de la mise à jour d'un document, le plugin vérifie
-    si le document possède des propriétés de référence. Si oui, il vérifie si
-    les documents référencés existent. Si ce n'est pas le cas, la référence
-    est supprimée, sinon elle est enregistrée dans la table interne associant
-    les documents référencés aux documents référençants. Les références qui
-    ne sont plus présentes sont également retirées de cette table.
+    "materializedViews" associe l'identifiant d'un document de vue à ses
+    propriétés. Chaque propriété possède une requête Mango "query". Au
+    démarrage, le plugin exécute chaque requête et écrit le document de vue
+    avec le nom de la vue comme "_id" et "-type". Chaque propriété contient
+    les documents trouvés ou, si elle est indiquée, le résultat de
+    "initialMapperExpression", qui reçoit les documents trouvés sous le nom
+    "data". Le modèle de données a donc besoin d'un modèle portant le nom de
+    la vue, par exemple en étendant "_materializedView", qui n'accorde
+    l'accès qu'aux rôles intégrés.
+-->
+
+```JSON
+{
+    "webNode": {
+        "couchdb": {
+            "materializedViews": {
+                "BookStatistic": {
+                    "numberOfBooks": {
+                        "initialMapperExpression": "data.length",
+                        "query": {"fields": ["_id"], "selector": {"-type": "Book"}}
+                    }
+                }
+            },
+            "model": {
+                "entities": {
+                    "BookStatistic": {
+                        "_extends": "_materializedView",
+                        "numberOfBooks": {"type": "integer"}
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+Afterwards, every change matching one of the queries evaluates the
+property's "updateExpression" if given. It gets the change's "id", "seq",
+"deleted" and the changed "document" (only if the changes stream
+"updateMaterializedViewsChangesStream" includes documents). A result other
+than "undefined" replaces the property's value.
+<!--deDE:
+    Danach wertet jede Änderung, die zu einer der Abfragen passt, den
+    "updateExpression" der Eigenschaft aus, falls angegeben. Er erhält "id",
+    "seq" und "deleted" der Änderung sowie das geänderte "document" (nur
+    wenn der Änderungsstrom "updateMaterializedViewsChangesStream" Dokumente
+    enthält). Ein Ergebnis ungleich "undefined" ersetzt den Wert der
+    Eigenschaft.
+-->
+<!--frFR:
+    Ensuite, chaque modification correspondant à l'une des requêtes évalue
+    le "updateExpression" de la propriété s'il est indiqué. Il reçoit "id",
+    "seq" et "deleted" de la modification ainsi que le "document" modifié
+    (uniquement si le flux de modifications
+    "updateMaterializedViewsChangesStream" inclut les documents). Un
+    résultat différent de "undefined" remplace la valeur de la propriété.
 -->
 
 <!--|deDE:Hooks und Dienste-->
