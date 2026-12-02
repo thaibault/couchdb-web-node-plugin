@@ -234,7 +234,8 @@ Frequently used property options:
   "selection": Value constraints.<!--deDE:"minimum", "maximum", "minimumLength", "maximumLength", "pattern", "selection": Werteinschränkungen.--><!--frFR:"minimum", "maximum", "minimumLength", "maximumLength", "pattern", "selection": Contraintes de valeur.-->
 - "constraintExpression", "createExpression", "updateExpression": JavaScript
   expressions to validate or compute values.<!--deDE:"constraintExpression", "createExpression", "updateExpression": JavaScript-Ausdrücke zum Validieren oder Berechnen von Werten.--><!--frFR:"constraintExpression", "createExpression", "updateExpression": Expressions JavaScript pour valider ou calculer des valeurs.-->
-- "roles": Read and write permissions for a single property.<!--deDE:"roles": Lese- und Schreibrechte für eine einzelne Eigenschaft.--><!--frFR:"roles": Droits de lecture et d'écriture pour une seule propriété.-->
+- "roles": Read and write permissions for a single property, see
+  "Permissions" below.<!--deDE:"roles": Lese- und Schreibrechte für eine einzelne Eigenschaft, siehe "Berechtigungen" unten.--><!--frFR:"roles": Droits de lecture et d'écriture pour une seule propriété, voir "Autorisations" ci-dessous.-->
 - "index": Creates a database index for the property.<!--deDE:"index": Legt einen Datenbankindex für die Eigenschaft an.--><!--frFR:"index": Crée un index de base de données pour la propriété.-->
 
 The predefined abstract models "_timeTrackable" (creation and update time),
@@ -254,6 +255,128 @@ the database on startup, e.g. to provide initial documents.
     "_interval" et "_location" peuvent être étendus via "_extends". Les
     fichiers JSON du dossier "migration" sont écrits dans la base de données
     au démarrage, par exemple pour fournir des documents initiaux.
+-->
+
+<!--|deDE:Berechtigungen-->
+<!--|frFR:Autorisations-->
+### Permissions
+
+"_roles" on a model and "roles" on a property either list roles for read and
+write at once (a string or an array) or separately via "read" and "write".
+"_admin" may always write, "_admin", "readonlyadmin" and "readonlymember"
+may always read ("readonlymember" except design documents).
+<!--deDE:
+    "_roles" an einem Modell und "roles" an einer Eigenschaft listen Rollen
+    entweder gemeinsam für Lesen und Schreiben (ein String oder ein Array)
+    oder getrennt über "read" und "write" auf. "_admin" darf immer
+    schreiben, "_admin", "readonlyadmin" und "readonlymember" dürfen immer
+    lesen ("readonlymember" außer Design-Dokumente).
+-->
+<!--frFR:
+    "_roles" sur un modèle et "roles" sur une propriété listent les rôles
+    soit ensemble pour la lecture et l'écriture (une chaîne ou un tableau),
+    soit séparément via "read" et "write". "_admin" peut toujours écrire,
+    "_admin", "readonlyadmin" et "readonlymember" peuvent toujours lire
+    ("readonlymember" sauf les documents de conception).
+-->
+
+Every property present in a document is authorized on its own. A property
+with "roles" is checked against these roles only, they replace the model's
+"_roles" for this property instead of adding to them. Every property without
+"roles" falls back to the model's "_roles". There is no separate check
+whether a user may access the model as a whole, but a single unauthorized
+property rejects the whole operation. Nested typed objects use their own
+model's "_roles" or, if missing, the roles of the property holding them.
+Attachments use the "roles" of the matching file definition and fall back to
+"_roles" as well. Property roles only take effect if the model (or one it
+inherits from, like "_base") defines "_roles".
+<!--deDE:
+    Jede in einem Dokument vorhandene Eigenschaft wird einzeln autorisiert.
+    Eine Eigenschaft mit "roles" wird nur gegen diese Rollen geprüft, sie
+    ersetzen die "_roles" des Modells für diese Eigenschaft, statt sie zu
+    ergänzen. Jede Eigenschaft ohne "roles" fällt auf die "_roles" des
+    Modells zurück. Es gibt keine separate Prüfung, ob ein Benutzer auf das
+    Modell als Ganzes zugreifen darf, aber eine einzige nicht autorisierte
+    Eigenschaft weist die gesamte Operation ab. Verschachtelte typisierte
+    Objekte verwenden die "_roles" ihres eigenen Modells oder, falls nicht
+    vorhanden, die Rollen der Eigenschaft, die sie enthält. Anhänge verwenden
+    die "roles" der passenden Dateidefinition und fallen ebenfalls auf
+    "_roles" zurück. Eigenschaftsrollen greifen nur, wenn das Modell (oder
+    eines, von dem es erbt, wie "_base") "_roles" definiert.
+-->
+<!--frFR:
+    Chaque propriété présente dans un document est autorisée
+    individuellement. Une propriété avec "roles" est vérifiée uniquement
+    par rapport à ces rôles, ils remplacent les "_roles" du modèle pour
+    cette propriété au lieu de s'y ajouter. Chaque propriété sans "roles" se
+    rabat sur les "_roles" du modèle. Il n'y a pas de vérification séparée
+    indiquant si un utilisateur peut accéder au modèle dans son ensemble,
+    mais une seule propriété non autorisée rejette toute l'opération. Les
+    objets typés imbriqués utilisent les "_roles" de leur propre modèle ou, à
+    défaut, les rôles de la propriété qui les contient. Les pièces jointes
+    utilisent les "roles" de la définition de fichier correspondante et se
+    rabattent également sur "_roles". Les rôles de propriété ne s'appliquent
+    que si le modèle (ou un modèle dont il hérite, comme "_base") définit
+    "_roles".
+-->
+
+The whole document is checked, not only changed properties, and every
+document contains "_id", "-type" and usually "_rev". These fall back to
+"_roles" as well, so in practice a user needs the model's roles anyway. To
+grant a property to roles without model access, add them to the special
+properties and to every other property present in the document, too. Reads
+via "_all_docs", "_changes" and "_find" are authorized per whole document,
+single properties are not filtered out.
+<!--deDE:
+    Geprüft wird das gesamte Dokument, nicht nur geänderte Eigenschaften, und
+    jedes Dokument enthält "_id", "-type" und meist "_rev". Diese fallen
+    ebenfalls auf "_roles" zurück, daher braucht ein Benutzer in der Praxis
+    ohnehin die Rollen des Modells. Um eine Eigenschaft für Rollen ohne
+    Modellzugriff freizugeben, müssen sie auch den Spezialeigenschaften und
+    allen anderen im Dokument vorhandenen Eigenschaften hinzugefügt werden.
+    Lesezugriffe über "_all_docs", "_changes" und "_find" werden pro
+    gesamtem Dokument autorisiert, einzelne Eigenschaften werden nicht
+    herausgefiltert.
+-->
+<!--frFR:
+    C'est le document entier qui est vérifié, pas seulement les propriétés
+    modifiées, et chaque document contient "_id", "-type" et généralement
+    "_rev". Celles-ci se rabattent aussi sur "_roles", donc en pratique un
+    utilisateur a de toute façon besoin des rôles du modèle. Pour accorder
+    une propriété à des rôles sans accès au modèle, il faut les ajouter
+    aussi aux propriétés spéciales et à toutes les autres propriétés
+    présentes dans le document. Les lectures via "_all_docs", "_changes" et
+    "_find" sont autorisées par document entier, les propriétés
+    individuelles ne sont pas filtrées.
+-->
+
+```JSON
+{
+    "Author": {
+        "_roles": {"read": ["editor", "reader"], "write": ["editor"]},
+        "salary": {"roles": ["accountant"], "type": "number"}
+    }
+}
+```
+
+Here "editor" and "reader" lose access to every author document containing
+"salary". A user owning only "accountant" still can't access any author
+document, since "_id" and "-type" require "editor" or "reader". A user owning
+"editor" and "accountant" may write author documents including "salary".
+<!--deDE:
+    Hier verlieren "editor" und "reader" den Zugriff auf jedes
+    Autoren-Dokument, das "salary" enthält. Ein Benutzer, der nur
+    "accountant" besitzt, kann trotzdem auf kein Autoren-Dokument zugreifen,
+    da "_id" und "-type" "editor" oder "reader" erfordern. Ein Benutzer mit
+    "editor" und "accountant" darf Autoren-Dokumente inklusive "salary"
+    schreiben.
+-->
+<!--frFR:
+    Ici "editor" et "reader" perdent l'accès à tout document d'auteur
+    contenant "salary". Un utilisateur ne possédant que "accountant" ne peut
+    toujours accéder à aucun document d'auteur, car "_id" et "-type"
+    exigent "editor" ou "reader". Un utilisateur possédant "editor" et
+    "accountant" peut écrire des documents d'auteur incluant "salary".
 -->
 
 <!--|deDE:Fremdschlüsselverwaltung-->
