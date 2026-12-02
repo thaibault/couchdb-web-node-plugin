@@ -523,11 +523,10 @@ export const validateDocumentUpdate = <
         }
         // endregion
         changedPath = checkPresence(documentContext, changedPath)
-
         changedPath = checkGivenData(documentContext, changedPath)
         checkDocumentConstraints(documentContext)
         changedPath = checkAttachments(documentContext, changedPath)
-        // endregion
+
         if (
             localOldDocument &&
             Object.prototype.hasOwnProperty.call(
