@@ -699,6 +699,41 @@ describe('helper', (): void => {
                     property: {name: {special: {role: 'roles'}}},
                     entities: {Test: {roles: {read: 'a', write: ['b']}}}
                 }
+            ],
+            [
+                {Test: {
+                    attachments: {
+                        file: {
+                            fileName: 'data', read: ['c'], write: ['c']
+                        },
+                        logo: {
+                            fileNamePatterns: ['^logo\\.png$', '^logo$'],
+                            read: ['b'],
+                            write: []
+                        },
+                        other: {read: ['d'], write: ['d']}
+                    },
+                    properties: {},
+                    read: ['a'],
+                    write: ['a']
+                }},
+                {
+                    property: {name: {special: {
+                        attachment: '_attachments', role: 'roles'
+                    }}},
+                    entities: {Test: {
+                        _attachments: {
+                            file: {fileName: {value: 'data'}, roles: ['c']},
+                            logo: {
+                                fileName: {pattern: ['^logo\\.png$', /^logo$/]},
+                                roles: {read: 'b'}
+                            },
+                            other: {roles: 'd'},
+                            unrestricted: {}
+                        },
+                        roles: 'a'
+                    }}
+                }
             ]
         ].map(([expected, modelConfiguration]): [
             ModelRolesMapping, ModelConfiguration

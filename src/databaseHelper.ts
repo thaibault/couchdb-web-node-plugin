@@ -42,6 +42,7 @@ import type {
     FullAttachment,
     Model,
     Models,
+    NormalizedAttachmentRoles,
     NormalizedModelRoles,
     NormalizedRoles,
     PartialFullDocument,
@@ -249,27 +250,60 @@ export const authorize = (
             relevantModelRoles = parentRoles
         // endregion
         /**
-         * Determines the roles relevant for given property (stored in
-         * "relevantRoles") and checks whether the current user has one of
-         * them.
-         * @param name - Property name.
-         * @param propertyRoles - Property specific roles.
+         * Stores given roles as relevant ones (in "relevantRoles") and checks
+         * whether the current user has one of them.
+         * @param roles - Roles to check.
          * @returns A boolean indicating whether the user is authorized.
          */
-        const checkProperty = (
-            name: string, propertyRoles: Mapping<NormalizedRoles> = {}
-        ) => {
-            relevantRoles = Object.prototype.hasOwnProperty.call(
-                propertyRoles, name
-            ) ?
-                propertyRoles[name][operationType] :
-                relevantModelRoles
+        const checkRoles = (roles: Array<string>): boolean => {
+            relevantRoles = roles
 
             for (const userRole of userRoles)
                 if (relevantRoles.includes(userRole))
                     return true
 
             return false
+        }
+        /**
+         * Determines the roles relevant for given property and checks whether
+         * the current user has one of them.
+         * @param name - Property name.
+         * @param propertyRoles - Property specific roles.
+         * @returns A boolean indicating whether the user is authorized.
+         */
+        const checkProperty = (
+            name: string, propertyRoles: Mapping<NormalizedRoles> = {}
+        ): boolean =>
+            checkRoles(
+                Object.prototype.hasOwnProperty.call(propertyRoles, name) ?
+                    propertyRoles[name][operationType] :
+                    relevantModelRoles
+            )
+        /**
+         * Determines the roles relevant for given file (by the attachment type
+         * whose file name or file name patterns match) and checks whether the
+         * current user has one of them.
+         * @param fileName - Name of the file.
+         * @param attachmentRoles - Attachment type specific roles.
+         * @returns A boolean indicating whether the user is authorized.
+         */
+        const checkAttachment = (
+            fileName: string,
+            attachmentRoles: Mapping<NormalizedAttachmentRoles> = {}
+        ): boolean => {
+            for (const [type, roles] of Object.entries(attachmentRoles))
+                if (
+                    typeof roles.fileName === 'string' ?
+                        roles.fileName === fileName :
+                        roles.fileNamePatterns ?
+                            roles.fileNamePatterns.some((pattern) =>
+                                new RegExp(pattern).test(fileName)
+                            ) :
+                            type === fileName
+                )
+                    return checkRoles(roles[operationType])
+
+            return checkRoles(relevantModelRoles)
         }
 
         const documentToAnalyze = newDocument[deletedPropertyName] ?
@@ -294,7 +328,7 @@ export const authorize = (
                         `property "${contextPath.join('.')}" of object ` +
                         `having type "${modelType}".`
 
-                    authorized = checkProperty(
+                    authorized = checkAttachment(
                         fileDescription, modelRoles.attachments
                     )
                     if (!authorized)

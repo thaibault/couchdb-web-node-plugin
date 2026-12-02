@@ -74,6 +74,42 @@ describe('databaseHelper', () => {
             {},
             {Test: {properties: {}, read: ['users'], write: []}}
         ],
+        // Attachment roles apply to files matching their file name pattern.
+        [
+            {[attachmentName]: {'logo.png': {}}},
+            {[typeName]: 'Test'},
+            {roles: ['users']},
+            {},
+            {Test: {
+                attachments: {logo: {
+                    fileNamePatterns: ['^logo\\.png$'],
+                    read: ['reader'],
+                    write: []
+                }},
+                properties: {},
+                read: ['users'],
+                write: []
+            }},
+            true
+        ],
+        // Model roles apply to files not matching any attachment type.
+        [
+            {[attachmentName]: {'other.png': {}}},
+            {[typeName]: 'Test'},
+            {roles: ['reader']},
+            {},
+            {Test: {
+                attachments: {logo: {
+                    fileNamePatterns: ['^logo\\.png$'],
+                    read: ['reader'],
+                    write: []
+                }},
+                properties: {},
+                read: ['users'],
+                write: []
+            }},
+            true
+        ],
         [
             {...baseDocument, [typeName]: 'Test'},
             null,
@@ -125,6 +161,51 @@ describe('databaseHelper', () => {
 
         [{}],
         [{}, null, {roles: ['_admin']}],
+        [
+            {[attachmentName]: {'logo.png': {}}},
+            {[typeName]: 'Test'},
+            {roles: ['reader']},
+            {},
+            {Test: {
+                attachments: {logo: {
+                    fileNamePatterns: ['^logo\\.(?:jpe?g|png)$'],
+                    read: ['reader'],
+                    write: []
+                }},
+                properties: {},
+                read: ['users'],
+                write: []
+            }},
+            true
+        ],
+        [
+            {[attachmentName]: {data: {}}},
+            {[typeName]: 'Test'},
+            {roles: ['reader']},
+            {},
+            {Test: {
+                attachments: {file: {
+                    fileName: 'data', read: ['reader'], write: []
+                }},
+                properties: {},
+                read: ['users'],
+                write: []
+            }},
+            true
+        ],
+        [
+            {[attachmentName]: {file: {}}},
+            {[typeName]: 'Test'},
+            {roles: ['reader']},
+            {},
+            {Test: {
+                attachments: {file: {read: ['reader'], write: []}},
+                properties: {},
+                read: ['users'],
+                write: []
+            }},
+            true
+        ],
         [
             {},
             null,

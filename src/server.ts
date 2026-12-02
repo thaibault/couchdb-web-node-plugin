@@ -490,14 +490,21 @@ export const initializeExpress = async (
                 })
 
                 try {
+                    /*
+                        NOTE: Only the requested file has to be authorized so
+                        the type (needed to determine corresponding roles) is
+                        provided via the old document since only the new one's
+                        properties are checked.
+                    */
                     authorize(
                         {
-                            [specialNames.type]: document[specialNames.type],
                             [specialNames.attachment]: {
                                 [request.params.attachment]: {}
                             }
+                        },
+                        {
+                            [specialNames.type]: document[specialNames.type]
                         } as unknown as Partial<Document>,
-                        null,
                         request.couchSession.userCtx,
                         request.couchSecurityObj,
                         modelRolesMapping,

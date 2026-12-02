@@ -38,6 +38,7 @@ import type {
     Model,
     ModelConfiguration,
     Models,
+    NormalizedAttachmentRoles,
     NormalizedRoles,
     PartialFullDocument,
     PropertyDefinition,
@@ -737,14 +738,36 @@ export const determineModelRolesMapping = (
                         modelRolesMapping[modelName].attachments = {}
                         for (const [
                             fileDescription, fileDefinition
-                        ] of Object.entries(property))
-                            if ((fileDefinition as PropertyDefinition).roles)
+                        ] of Object.entries(property) as Array<
+                            [string, FileDefinition]
+                        >)
+                            if (fileDefinition.roles) {
+                                const roles: NormalizedAttachmentRoles =
+                                    normalizeRoles(fileDefinition.roles)
+                                /*
+                                    NOTE: Roles have to be assigned to
+                                    concrete file names which do not have to
+                                    match the attachment types name. Patterns
+                                    are serialized to be usable in the
+                                    database.
+                                */
+                                const {fileName} = fileDefinition
+                                if (fileName?.value)
+                                    roles.fileName = fileName.value
+                                else if (fileName?.pattern)
+                                    roles.fileNamePatterns =
+                                        ([] as Array<RegExp | string>)
+                                            .concat(fileName.pattern)
+                                            .map((pattern): string =>
+                                                typeof pattern === 'string' ?
+                                                    pattern :
+                                                    pattern.source
+                                            )
+
                                 modelRolesMapping[modelName].attachments[
                                     fileDescription
-                                ] = normalizeRoles(
-                                    (fileDefinition as PropertyDefinition)
-                                        .roles as Roles
-                                )
+                                ] = roles
+                            }
                     } else if (property.roles)
                         modelRolesMapping[modelName].properties[name] =
                             normalizeRoles(property.roles)

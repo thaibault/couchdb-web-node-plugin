@@ -160,11 +160,21 @@ export interface NormalizedRoles {
     write: Array<string>
 }
 /*
+    Represents an attachment types read and write roles together with the file
+    names they apply to. Without a file name or file name patterns given they
+    apply to the file named like the attachment type.
+*/
+export interface NormalizedAttachmentRoles extends NormalizedRoles {
+    fileName?: string
+    // Regular expression sources matching corresponding file names.
+    fileNamePatterns?: Array<string>
+}
+/*
     Recursive mapping from model and properties to their allowed read and write
     roles.
 */
 export interface NormalizedModelRoles extends NormalizedRoles {
-    attachments?: Mapping<NormalizedRoles>
+    attachments?: Mapping<NormalizedAttachmentRoles>
     properties: Mapping<NormalizedRoles>
 }
 /*
