@@ -148,7 +148,7 @@ export const runDocumentHooks = <
                 setDocumentEnvironment(newDocument)
 
                 if (newDocument[typeName] !== modelName)
-                    return newDocument[typeName] as string
+                    return newDocument[typeName]
             }
         }
 }

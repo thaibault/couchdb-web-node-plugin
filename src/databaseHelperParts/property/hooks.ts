@@ -39,7 +39,8 @@ import {throwError} from '../environment'
 /**
  * Creates runners for property create and update hooks.
  * @param context - Property context of the currently checked document.
- * @param checkPropertyContent - Property content checker to provide to hook scopes.
+ * @param checkPropertyContent - Property content checker to provide to hook
+ * scopes.
  * @returns Mapping of property hook runners.
  */
 export const createPropertyHooks = <

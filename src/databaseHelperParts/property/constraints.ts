@@ -41,7 +41,8 @@ import {determineTrimmedString} from '../generic'
 /**
  * Creates a checker evaluating property constraint hooks.
  * @param context - Property context of the currently checked document.
- * @param checkPropertyContent - Property content checker to provide to hook scopes.
+ * @param checkPropertyContent - Property content checker to provide to hook
+ * scopes.
  * @returns Property checker.
  */
 export const createPropertyConstraintsChecker = <

@@ -39,7 +39,8 @@ import {normalizeDateTime} from '../generic'
     code available there.
 */
 /**
- * Creates a checker validating property values against their specified types, ranges, selections, patterns and constraints.
+ * Creates a checker validating property values against their specified types,
+ * ranges, selections, patterns and constraints.
  * @param context - Property context of the currently checked document.
  * @param checkPropertyConstraints - Property constraint checker.
  * @returns Property checker.
