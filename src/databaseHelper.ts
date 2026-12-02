@@ -1161,9 +1161,9 @@ export const validateDocumentUpdate = <
                                     >
                                 ] as Primitive
                     //// region check each array item
-                    let index = 0
-                    for (const value of newProperty.slice()) {
-                        newProperty[index] = checkPropertyContent<
+                    const checkedItems: Array<DocumentContent> = []
+                    for (const [index, value] of newProperty.entries()) {
+                        const checkedItem = checkPropertyContent<
                             ValueOf<ObjectType>
                         >(
                             value as ValueOf<ObjectType>,
@@ -1171,13 +1171,14 @@ export const validateDocumentUpdate = <
                             propertyDefinitionCopy,
                             undefined
                         ).newValue as DocumentContent
-                        if ([null, undefined].includes(
-                            newProperty[index] as null
-                        ))
-                            newProperty.splice(index, 1)
-
-                        index += 1
+                        // Items resulting in no value are removed.
+                        if (![null, undefined].includes(checkedItem as null))
+                            checkedItems.push(checkedItem)
                     }
+                    // NOTE: Update in place since the document references it.
+                    newProperty.splice(
+                        0, newProperty.length, ...checkedItems
+                    )
                     //// endregion
                     if (!(
                         propertyDefinition.preventVersionCreation &&

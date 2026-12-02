@@ -3909,6 +3909,31 @@ describe('databaseHelper', () => {
                     replace: {[typeName]: 'Test', a: {b: []}}
                 }
             ],
+            /*
+                Array items resulting in no value are removed without
+                skipping, shifting or duplicating the following items.
+            */
+            [
+                [{[typeName]: 'Test', a: [{}, {c: 'y'}, {c: 'z'}]}],
+                {entities: {Item: {c: {}}, Test: {a: {type: 'Item[]'}}}},
+                {
+                    fillUp: {[typeName]: 'Test', a: [{c: 'y'}, {c: 'z'}]},
+                    incremental: {[typeName]: 'Test', a: [{c: 'y'}, {c: 'z'}]},
+                    replace: {[typeName]: 'Test', a: [{c: 'y'}, {c: 'z'}]}
+                }
+            ],
+            [
+                [{
+                    [typeName]: 'Test',
+                    a: [{c: 'x'}, {}, {}, {c: 'y'}, {}]
+                }],
+                {entities: {Item: {c: {}}, Test: {a: {type: 'Item[]'}}}},
+                {
+                    fillUp: {[typeName]: 'Test', a: [{c: 'x'}, {c: 'y'}]},
+                    incremental: {[typeName]: 'Test', a: [{c: 'x'}, {c: 'y'}]},
+                    replace: {[typeName]: 'Test', a: [{c: 'x'}, {c: 'y'}]}
+                }
+            ],
             // Delete array
             [
                 [{[typeName]: 'Test', a: null}],
