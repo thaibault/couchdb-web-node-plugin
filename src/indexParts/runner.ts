@@ -14,13 +14,18 @@
     endregion
 */
 // region imports
-
-import type {InPlaceRunner, BinaryRunner} from '../type'
+import type {
+    BinaryRunner, InPlaceRunner, LocalDatabaseConfiguration
+} from '../type'
 
 import {isFile} from 'clientnode'
 import {resolve} from 'path'
+import PouchDBMemoryPlugin from 'pouchdb-adapter-memory'
+import PouchDBFindPlugin from 'pouchdb-find'
+import PouchDB from 'pouchdb-node'
+import PouchDBValidationPlugin from 'pouchdb-validation'
 
-import {log} from '../helper'
+import {getConnectorOptions, getPouchDBPlugin, log} from '../helper'
 
 import type {PreLoadServiceContext} from './context'
 // endregion
@@ -93,4 +98,63 @@ export const determineRunner = async (
             `locations: "${triedPaths.join('", "')}". Running pouchdb`,
             'locally.'
         )
+}
+/**
+ * Creates the backend and the client connector if not done yet.
+ * @param context - Values to act on.
+ */
+export const createConnectors = (
+    context: Pick<PreLoadServiceContext, 'configuration' | 'couchdb'>
+): void => {
+    const {configuration, couchdb} = context
+
+    if (!Object.prototype.hasOwnProperty.call(couchdb, 'connector')) {
+        const backendConnectorConfiguration: LocalDatabaseConfiguration = (
+            (couchdb.server.runner.configuration as
+                Partial<BinaryRunner['configuration']>
+            ).values &&
+            (couchdb.server.runner.configuration as
+                BinaryRunner['configuration']
+            ).values['couchdb/database_dir']
+        ) ?
+            /*
+                NOTE: If we have a database server running outside of this
+                process (called via a configured binary), we need to configure
+                the path prefix only. Further configuration will be made via
+                http requests.
+            */
+            {
+                prefix:
+                    resolve(String(
+                        /*
+                            eslint-disable
+                            @typescript-eslint/no-unnecessary-type-assertion
+                        */
+                        (couchdb.server.runner.configuration as
+                            BinaryRunner['configuration']
+                        ).values['couchdb/database_dir'] as
+                            number | string
+                        /*
+                            eslint-enable
+                            @typescript-eslint/no-unnecessary-type-assertion
+                        */
+                    )) +
+                    '/'
+            } :
+            couchdb.server.runner.configuration as
+                InPlaceRunner['configuration']
+        couchdb.backendConnector = PouchDB
+            .plugin(PouchDBMemoryPlugin)
+            .plugin(PouchDBFindPlugin)
+            .plugin(PouchDBValidationPlugin)
+            .plugin(getPouchDBPlugin(configuration))
+            .defaults(backendConnectorConfiguration) as typeof PouchDB
+        // Plugins are already applied via backend connector via prototype.
+        couchdb.connector = PouchDB
+            .defaults(getConnectorOptions(configuration.connector)) as
+                typeof PouchDB
+
+        if (configuration.debug)
+            couchdb.connector.debug.enable('*')
+    }
 }

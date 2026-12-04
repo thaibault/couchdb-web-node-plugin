@@ -14,16 +14,21 @@
     endregion
 */
 // region imports
+import type {
+    Constraint, FullDocument, Models, PropertyDefinition
+} from '../type'
 
-import type {Constraint, PropertyDefinition} from '../type'
+import {copy, isObject, represent} from 'clientnode'
 
-import {isObject, represent} from 'clientnode'
-
+import {validateDocumentUpdate} from '../databaseHelper'
 import {
-    determineModelRolesMapping, ensureValidationDocumentPresence, log
+    applyModelsInheritance,
+    determineModelRolesMapping,
+    ensureValidationDocumentPresence,
+    log
 } from '../helper'
 
-import type {LoadServiceContext} from './context'
+import type {LoadServiceContext, PreLoadServiceContext} from './context'
 // endregion
 /**
  * Generates or updates the design documents containing the authentication and
@@ -198,4 +203,81 @@ export const checkConstraintDescriptions = (
                             @typescript-eslint/no-implied-eval
                         */
                     }
+}
+/**
+ * Provides the "validateDocument" service to validate documents against the
+ * configured models (to be used by other plugins).
+ * @param context - Values to act on.
+ */
+export const addDocumentValidation = (
+    context: Pick<PreLoadServiceContext, 'configuration' | 'couchdb'>
+): void => {
+    const {configuration, couchdb} = context
+
+    const modelConfiguration = copy(configuration.model)
+    delete (modelConfiguration.property as
+        {defaultDefinition?: PropertyDefinition}
+    ).defaultDefinition
+    delete (modelConfiguration as {entities?: Models}).entities
+    const models = applyModelsInheritance(configuration.model)
+
+    // Export validate document function to be used by other plugins.
+    couchdb.validateDocument = (
+        document: FullDocument,
+        options: {
+            checkPublicModelType?: boolean
+            type?: string
+            oldDocument?: FullDocument
+        }
+    ): Error | true => {
+        const oldDocument = copy(options.oldDocument ?? document)
+        const checkPublicModelType = Boolean(options.checkPublicModelType)
+        document = copy(document)
+
+        document[configuration.model.property.name.special.updateStrategy] =
+            'migrate'
+
+        if (options.type)
+            document[modelConfiguration.property.name.special.type] =
+                oldDocument[modelConfiguration.property.name.special.type] =
+                options.type
+
+        try {
+            validateDocumentUpdate(
+                /*
+                    NOTE: Removed property marked with "null" will be removed
+                    so final removing would be skipped if we do not use a copy
+                    here.
+                */
+                document,
+                /*
+                    NOTE: During processing attachments sub object will be
+                    manipulated so copying is needed to copy to avoid
+                    unexpected behavior in this context.
+                */
+                oldDocument,
+                {
+                    db: configuration.databaseName,
+                    name: configuration.admin.name,
+                    roles: ['_admin']
+                },
+                // NOTE: We need a copy to ignore validated document caches.s
+                copy(configuration.security[configuration.databaseName]),
+                modelConfiguration,
+                models,
+                checkPublicModelType
+            )
+            return true
+        } catch (error) {
+            if (
+                Object.prototype.hasOwnProperty.call(error, 'forbidden') &&
+                (error as {forbidden: string}).forbidden.startsWith(
+                    'NoChange:'
+                )
+            )
+                return true
+
+            return error as Error
+        }
+    }
 }

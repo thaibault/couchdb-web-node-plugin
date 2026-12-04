@@ -22,13 +22,9 @@ import type {PluginPromises} from 'web-node/type'
 
 import type {
     ChangesStream,
-    FullDocument,
-    InPlaceRunner,
-    LocalDatabaseConfiguration,
     Models,
     PluginHandler,
     PropertyDefinition,
-    BinaryRunner,
     Services,
     ServicesState,
     State
@@ -38,48 +34,38 @@ import {copy, globalContext, isFile, Semaphore, timeout} from 'clientnode'
 import {readFile, unlink} from 'fs/promises'
 import {resolve} from 'path'
 import {fileURLToPath} from 'url'
-import PouchDBMemoryPlugin from 'pouchdb-adapter-memory'
-import PouchDBFindPlugin from 'pouchdb-find'
-import PouchDB from 'pouchdb-node'
-import PouchDBValidationPlugin from 'pouchdb-validation'
 
-import {validateDocumentUpdate} from './databaseHelper'
-import {
-    applyModelsInheritance,
-    getConnectorOptions,
-    getEffectiveURL,
-    getPouchDBPlugin,
-    initializeConnection,
-    log
-} from './helper'
+import {getEffectiveURL, initializeConnection, log} from './helper'
 import {restart, start, stop} from './server'
-import {determineRunner} from './indexParts/runner'
-import {ensureAdminUser, ensureUsers} from './indexParts/users'
-import {
-    applyDatabaseConfiguration, ensureSecuritySettings
-} from './indexParts/databaseConfiguration'
-import {
-    checkConstraintDescriptions, updateValidationDesignDocuments
-} from './indexParts/validation'
-import {runAutoMigration} from './indexParts/migration'
-import {compactDatabase, updateGenericIndexes} from './indexParts/indexes'
-import {
-    addMaterializedViewsReinitialization,
-    attachMaterializedViewsUpdater,
-    createMaterializedViewsChangesStream
-} from './indexParts/materializedViews'
-import {
-    addDanglingForeignKeysRemoval,
-    attachDanglingForeignKeysRemover,
-    attachForeignKeysUpdater,
-    createForeignKeysChangesStreams
-} from './indexParts/foreignKeys'
 import {
     attachChangesHook,
     cancelChangesStreams,
     createChangesErrorHandler,
     createChangesStream
 } from './indexParts/changesStream'
+import {
+    applyDatabaseConfiguration, ensureSecuritySettings
+} from './indexParts/databaseConfiguration'
+import {
+    addDanglingForeignKeysRemoval,
+    attachDanglingForeignKeysRemover,
+    attachForeignKeysUpdater,
+    createForeignKeysChangesStreams
+} from './indexParts/foreignKeys'
+import {compactDatabase, updateGenericIndexes} from './indexParts/indexes'
+import {
+    addMaterializedViewsReinitialization,
+    attachMaterializedViewsUpdater,
+    createMaterializedViewsChangesStream
+} from './indexParts/materializedViews'
+import {runAutoMigration} from './indexParts/migration'
+import {createConnectors, determineRunner} from './indexParts/runner'
+import {ensureAdminUser, ensureUsers} from './indexParts/users'
+import {
+    addDocumentValidation,
+    checkConstraintDescriptions,
+    updateValidationDesignDocuments
+} from './indexParts/validation'
 // endregion
 /**
  * Launches an application server und triggers all some pluginable hooks on
@@ -106,122 +92,9 @@ export const preLoadService = async ({
         await determineRunner({configuration, couchdb})
     }
 
-    if (!Object.prototype.hasOwnProperty.call(couchdb, 'connector')) {
-        const backendConnectorConfiguration: LocalDatabaseConfiguration = (
-            (couchdb.server.runner.configuration as
-                Partial<BinaryRunner['configuration']>
-            ).values &&
-            (couchdb.server.runner.configuration as
-                BinaryRunner['configuration']
-            ).values['couchdb/database_dir']
-        ) ?
-            /*
-                NOTE: If we have a database server running outside of this
-                process (called via a configured binary), we need to configure
-                the path prefix only. Further configuration will be made via
-                http requests.
-            */
-            {
-                prefix:
-                    resolve(String(
-                        /*
-                            eslint-disable
-                            @typescript-eslint/no-unnecessary-type-assertion
-                        */
-                        (couchdb.server.runner.configuration as
-                            BinaryRunner['configuration']
-                        ).values['couchdb/database_dir'] as
-                            number | string
-                        /*
-                            eslint-enable
-                            @typescript-eslint/no-unnecessary-type-assertion
-                        */
-                    )) +
-                    '/'
-            } :
-            couchdb.server.runner.configuration as
-                InPlaceRunner['configuration']
-        couchdb.backendConnector = PouchDB
-            .plugin(PouchDBMemoryPlugin)
-            .plugin(PouchDBFindPlugin)
-            .plugin(PouchDBValidationPlugin)
-            .plugin(getPouchDBPlugin(configuration))
-            .defaults(backendConnectorConfiguration) as typeof PouchDB
-        // Plugins are already applied via backend connector via prototype.
-        couchdb.connector = PouchDB
-            .defaults(getConnectorOptions(configuration.connector)) as
-                typeof PouchDB
+    createConnectors({configuration, couchdb})
 
-        if (configuration.debug)
-            couchdb.connector.debug.enable('*')
-    }
-
-    const modelConfiguration = copy(configuration.model)
-    delete (modelConfiguration.property as
-        {defaultDefinition?: PropertyDefinition}
-    ).defaultDefinition
-    delete (modelConfiguration as {entities?: Models}).entities
-    const models = applyModelsInheritance(configuration.model)
-
-    // Export validate document function to be used by other plugins.
-    couchdb.validateDocument = (
-        document: FullDocument,
-        options: {
-            checkPublicModelType?: boolean
-            type?: string
-            oldDocument?: FullDocument
-        }
-    ): Error | true => {
-        const oldDocument = copy(options.oldDocument ?? document)
-        const checkPublicModelType = Boolean(options.checkPublicModelType)
-        document = copy(document)
-
-        document[configuration.model.property.name.special.updateStrategy] =
-            'migrate'
-
-        if (options.type)
-            document[modelConfiguration.property.name.special.type] =
-                oldDocument[modelConfiguration.property.name.special.type] =
-                options.type
-
-        try {
-            validateDocumentUpdate(
-                /*
-                    NOTE: Removed property marked with "null" will be removed
-                    so final removing would be skipped if we do not use a copy
-                    here.
-                */
-                document,
-                /*
-                    NOTE: During processing attachments sub object will be
-                    manipulated so copying is needed to copy to avoid
-                    unexpected behavior in this context.
-                */
-                oldDocument,
-                {
-                    db: configuration.databaseName,
-                    name: configuration.admin.name,
-                    roles: ['_admin']
-                },
-                // NOTE: We need a copy to ignore validated document caches.s
-                copy(configuration.security[configuration.databaseName]),
-                modelConfiguration,
-                models,
-                checkPublicModelType
-            )
-            return true
-        } catch (error) {
-            if (
-                Object.prototype.hasOwnProperty.call(error, 'forbidden') &&
-                (error as {forbidden: string}).forbidden.startsWith(
-                    'NoChange:'
-                )
-            )
-                return true
-
-            return error as Error
-        }
-    }
+    addDocumentValidation({configuration, couchdb})
 }
 /**
  * Start database's child process and return a Promise which observes this
