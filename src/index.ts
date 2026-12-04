@@ -21,13 +21,10 @@ import type {ProcessCloseReason} from 'clientnode'
 import type {PluginPromises} from 'web-node/type'
 
 import type {
-    ChangesResponseChange,
     ChangesStream,
-    DatabaseError,
     FullDocument,
     InPlaceRunner,
     LocalDatabaseConfiguration,
-    MaterializedViewDocument,
     Models,
     PluginHandler,
     PropertyDefinition,
@@ -37,18 +34,7 @@ import type {
     State
 } from './type'
 
-import {
-    copy,
-    evaluate,
-    evaluateSelector,
-    evaluateSelectorUntilLastObject,
-    globalContext,
-    isFile,
-    Lock,
-    represent,
-    Semaphore,
-    timeout
-} from 'clientnode'
+import {copy, globalContext, isFile, Semaphore, timeout} from 'clientnode'
 import {readFile, unlink} from 'fs/promises'
 import {resolve} from 'path'
 import {fileURLToPath} from 'url'
@@ -78,9 +64,22 @@ import {
 import {runAutoMigration} from './indexParts/migration'
 import {compactDatabase, updateGenericIndexes} from './indexParts/indexes'
 import {
-    addMaterializedViewsReinitialization
+    addMaterializedViewsReinitialization,
+    attachMaterializedViewsUpdater,
+    createMaterializedViewsChangesStream
 } from './indexParts/materializedViews'
-import {addDanglingForeignKeysRemoval} from './indexParts/foreignKeys'
+import {
+    addDanglingForeignKeysRemoval,
+    attachDanglingForeignKeysRemover,
+    attachForeignKeysUpdater,
+    createForeignKeysChangesStreams
+} from './indexParts/foreignKeys'
+import {
+    attachChangesHook,
+    cancelChangesStreams,
+    createChangesErrorHandler,
+    createChangesStream
+} from './indexParts/changesStream'
 // endregion
 /**
  * Launches an application server und triggers all some pluginable hooks on
@@ -383,11 +382,6 @@ export const postLoadService = async (state: State): Promise<void> => {
     const specialNames = configuration.model.property.name.special
     // region register database changes stream
     /*
-        Maximum time one request could take + number of retries plus there
-        waiting times.
-    */
-    let numberOfErrorsThrough = 0
-    /*
         NOTE: Use this code to test changes stream reinitialization and
         database server restarts. Play with length of interval to trigger error
         events.
@@ -403,6 +397,17 @@ export const postLoadService = async (state: State): Promise<void> => {
     const changesRunnerSemaphore = new Semaphore(
         configuration.numberOfParallelChangesRunner
     )
+    const context = {
+        changesRunnerSemaphore,
+        configuration,
+        couchdb,
+        pluginAPI,
+        resetNumberOfErrors: () => {
+            resetNumberOfErrors()
+        },
+        specialNames,
+        state
+    }
     /**
      * (Re-)Initializes the generic, materialized views and foreign key changes
      * streams, registers their error and change handlers and triggers the
@@ -411,200 +416,25 @@ export const postLoadService = async (state: State): Promise<void> => {
      * initialized.
      */
     const initialize = async (): Promise<void> => {
-        // region generic changes stream
-        if (couchdb.changesStream as unknown as boolean)
-            couchdb.changesStream.cancel()
+        // NOTE: Avoid running outdated streams in parallel to new ones.
+        cancelChangesStreams(couchdb)
 
-        const changesConfiguration = configuration.changesStream
-        if (couchdb.lastChangesSequenceIdentifier !== undefined)
-            changesConfiguration.since = couchdb.lastChangesSequenceIdentifier
+        createChangesStream(context)
+        createMaterializedViewsChangesStream(context)
+        createForeignKeysChangesStreams(context)
 
-        void log.info(
-            'Initialize changes stream since',
-            `"${String(changesConfiguration.since)}".`
-        )
-
-        couchdb.changesStream =
-            couchdb.connection.changes(changesConfiguration)
-        // endregion
-        // region materialized views changes stream
-        if (Object.keys(configuration.materializedViews).length) {
-            const updateMaterializedViewsChangesConfiguration =
-                configuration.updateMaterializedViewsChangesStream
-            if (
-                couchdb
-                    .lastUpdateMaterializedViewsChangesSequenceIdentifier !==
-                undefined
-            )
-                updateMaterializedViewsChangesConfiguration.since =
-                    couchdb
-                        .lastUpdateMaterializedViewsChangesSequenceIdentifier
-
-            const updateMaterializedViewsChangesConfigurationSelector =
-                {$and: [] as Array<PouchDB.Find.Selector>}
-            for (const [id, viewConfiguration] of Object.entries(
-                configuration.materializedViews
-            )) {
-                const orOperands: Array<PouchDB.Find.Selector> = []
-                updateMaterializedViewsChangesConfigurationSelector.$and.push(
-                    {[specialNames.id]: {$ne: id}},
-                    {$or: orOperands}
-                )
-                for (const viewDataConfiguration of Object.values(
-                    viewConfiguration
-                ))
-                    orOperands.push(viewDataConfiguration.query.selector)
-            }
-            updateMaterializedViewsChangesConfiguration.selector =
-                updateMaterializedViewsChangesConfigurationSelector
-
-            void log.info(
-                'Initialize changes stream for views since "' +
-                String(updateMaterializedViewsChangesConfiguration.since) +
-                '".'
-            )
-
-            couchdb.updateMaterializedViewsChangesStream =
-                couchdb.connection.changes(
-                    updateMaterializedViewsChangesConfiguration
-                )
-        }
-        // endregion
-        // region foreign key changes stream
-        if (Object.keys(couchdb.foreignKeys.static).length > 0) {
-            const updateForeignKeysChangesConfiguration =
-                configuration.updateForeignKeysChangesStream
-            if (
-                couchdb.lastUpdateForeignKeysChangesSequenceIdentifier !==
-                    undefined
-            )
-                updateForeignKeysChangesConfiguration.since =
-                    couchdb.lastUpdateForeignKeysChangesSequenceIdentifier
-            updateForeignKeysChangesConfiguration.selector = {
-                $or: Object
-                    .keys(couchdb.foreignKeys.static)
-                    .map((name) => (
-                        {[specialNames.type]: name}
-                    ))
-            }
-            void log.info(
-                'Initialize changes stream to update foreign keys since',
-                `"${String(updateForeignKeysChangesConfiguration.since)}"`,
-                'with selector "' +
-                represent(updateForeignKeysChangesConfiguration.selector) +
-                '".'
-            )
-            couchdb.updateForeignKeysChangesStream =
-                couchdb.connection.changes(
-                    updateForeignKeysChangesConfiguration
-                )
-
-            const removeDanglingForeignKeysChangesConfiguration =
-                configuration.removeDanglingForeignKeysChangesStream
-            if (
-                couchdb
-                    .lastRemoveDanglingForeignKeysChangesSequenceIdentifier !==
-                    undefined
-            )
-                removeDanglingForeignKeysChangesConfiguration.since =
-                    couchdb
-                        .lastRemoveDanglingForeignKeysChangesSequenceIdentifier
-            removeDanglingForeignKeysChangesConfiguration.selector = {
-                $or: Array.from(new Set(Object
-                    .values(couchdb.foreignKeys.static)
-                    .flatMap((staticForeignKeys) =>
-                        staticForeignKeys.map(({targetModelName}) =>
-                            targetModelName
-                        )
-                    )
-                )).map((targetModelName) =>
-                    ({[specialNames.type]: targetModelName})
-                )
-            }
-            void log.info(
-                'Initialize changes stream to remove dangling foreign keys',
-                'since "' +
-                String(removeDanglingForeignKeysChangesConfiguration.since) +
-                '" with selector "' +
-                represent(
-                    removeDanglingForeignKeysChangesConfiguration.selector
-                ) +
-                '".'
-            )
-            couchdb.removeDanglingForeignKeysChangesStream =
-                couchdb.connection.changes(
-                    removeDanglingForeignKeysChangesConfiguration
-                )
-        }
-        // endregion
-        /**
-         * Handles changes stream errors by reinitializing the changes streams
-         * after an increasing waiting time and restarting the database server
-         * when the configured number of retries has been exceeded.
-         * @param error - Changes stream error.
-         * @returns Promise resolving when the changes streams reinitialization
-         * has been triggered.
-         */
-        const changesErrorHandler = async (
-            error: DatabaseError
-        ): Promise<void> => {
-            numberOfErrorsThrough += 1
-            if (
-                numberOfErrorsThrough >
-                configuration.changesStreamReinitializer.retries
-            ) {
-                void log.warn(
-                    'Observing changes feed throws an error for',
-                    `${String(numberOfErrorsThrough)} times through:`,
-                    `${represent(error)} Restarting database server and`,
-                    'reinitialize changes stream...'
-                )
-
-                numberOfErrorsThrough = 0
-                couchdb.changesStream.cancel()
-                couchdb.removeDanglingForeignKeysChangesStream?.cancel()
-                couchdb.updateMaterializedViewsChangesStream?.cancel()
-
-                await couchdb.server.restart(state)
-            } else {
-                const waitingTimeInSeconds =
-                    Math.min(
-                        configuration.changesStreamReinitializer
-                            .retryWaitingFactorInSeconds **
-                        numberOfErrorsThrough,
-                        configuration.changesStreamReinitializer
-                            .maximumRetryWaitingTimeInSeconds
-                    )
-
-                void log.warn(
-                    'Observing changes feed throws an error for',
-                    `${String(numberOfErrorsThrough)} of`,
-                    String(
-                        configuration.changesStreamReinitializer.retries
-                    ),
-                    `allowed times through: ${represent(error)}`,
-                    'Reinitializing changes stream in',
-                    `${String(waitingTimeInSeconds)} seconds...`
-                )
-
-                await timeout(1000 * waitingTimeInSeconds)
-            }
-
-            void initialize()
-        }
-
-        void couchdb.changesStream.on('error', changesErrorHandler)
+        void couchdb.changesStream.on('error', handleError)
         if (couchdb.updateForeignKeysChangesStream)
             void couchdb.updateForeignKeysChangesStream.on(
-                'error', changesErrorHandler
+                'error', handleError
             )
         if (couchdb.removeDanglingForeignKeysChangesStream)
             void couchdb.removeDanglingForeignKeysChangesStream.on(
-                'error', changesErrorHandler
+                'error', handleError
             )
         if (couchdb.updateMaterializedViewsChangesStream)
             void couchdb.updateMaterializedViewsChangesStream.on(
-                'error', changesErrorHandler
+                'error', handleError
             )
 
         await pluginAPI.callStack<State<{
@@ -620,243 +450,15 @@ export const postLoadService = async (state: State): Promise<void> => {
             hook: 'couchdbInitializeChangesStream'
         })
 
-        void couchdb.updateForeignKeysChangesStream?.on(
-            'change',
-            async (change: ChangesResponseChange) => {
-                numberOfErrorsThrough = 0
-
-                /*
-                    We clear all references to this document since we build
-                    them up again afterward.
-                */
-                for (const [documentID, runtimeForeignKeys] of Object.entries(
-                    couchdb.foreignKeys.runtime
-                ))
-                    couchdb.foreignKeys.runtime[documentID] =
-                        runtimeForeignKeys.filter(({id}) => id !== change.id)
-
-                if (!change.deleted) {
-                    let documents = (await couchdb.connection.find({
-                        selector: {[specialNames.id]: change.id},
-                        fields: [specialNames.type]
-                    })).docs
-
-                    if (documents.length === 0)
-                        void log.warn(
-                            `Could not find document with id "${change.id}"`,
-                            'remembered as foreign key source.'
-                        )
-                    else {
-                        const document = documents[0]
-
-                        const selectors: Array<Array<string>> =
-                            couchdb.foreignKeys.static[document[
-                                specialNames.type
-                            ] as string].map(({propertySelector}) =>
-                                propertySelector
-                            )
-
-                        documents = (await couchdb.connection.find({
-                            selector: {[specialNames.id]: change.id},
-                            fields: selectors.map((selector) =>
-                                selector.join('.')
-                            )
-                        })).docs
-
-                        if (documents.length === 0)
-                            void log.warn(
-                                'Could not find document with id',
-                                `"${change.id}" remembered as foreign`,
-                                'key source.'
-                            )
-                        else {
-                            const document = documents[0]
-
-                            for (const selector of selectors) {
-                                const documentIDs =
-                                    ([] as Array<string>).concat(
-                                        evaluateSelector(selector, document)
-                                    )
-
-                                for (const documentID of documentIDs)
-                                    if (documentID) {
-                                        if (!Object.prototype.hasOwnProperty
-                                            .call(
-                                                couchdb.foreignKeys.runtime,
-                                                documentID
-                                            )
-                                        )
-                                            couchdb.foreignKeys
-                                                .runtime[documentID] = []
-
-                                        couchdb.foreignKeys.runtime[documentID]
-                                            .push({
-                                                propertySelector: selector,
-                                                id: change.id
-                                            })
-                                    }
-                            }
-                        }
-                    }
-                }
-
-                couchdb.lastUpdateForeignKeysChangesSequenceIdentifier =
-                    change.seq
-            }
-        )
-        void couchdb.removeDanglingForeignKeysChangesStream?.on(
-            'change',
-            async (change: ChangesResponseChange) => {
-                numberOfErrorsThrough = 0
-
-                if (
-                    change.deleted &&
-                    Object.prototype.hasOwnProperty.call(
-                        couchdb.foreignKeys.runtime, change.id
-                    )
-                ) {
-                    for (const {propertySelector, id} of
-                        couchdb.foreignKeys.runtime[change.id]
-                    ) {
-                        const selector = propertySelector.join('.')
-                        const documents = (await couchdb.connection.find({
-                            selector: {[specialNames.id]: id},
-                            fields: [specialNames.id, selector]
-                        })).docs
-
-                        if (documents.length === 0) {
-                            void log.warn(
-                                `Could not find document with id "${id}"`,
-                                'remembered as foreign key source.'
-                            )
-                            continue
-                        }
-
-                        const document = documents[0]
-
-                        const [object, lastKey] =
-                            evaluateSelectorUntilLastObject(selector, document)
-                        const key = lastKey as unknown as string
-                        const value = object[key]
-
-                        void log.info(
-                            'Found dangling document reference',
-                            `(${change.id}) in document`,
-                            `${represent(document)} in property`,
-                            `"${selector}". Removing the reference.`
-                        )
-
-                        if (Array.isArray(value))
-                            object[key] = value
-                                .filter((id) => id !== change.id)
-                        else
-                            object[key] = null
-
-                        document[specialNames.revision] = '0-latest'
-                        try {
-                            await couchdb.connection.put(document)
-                        } catch (error) {
-                            void log.warn(
-                                'Could not remove dangling foreign key',
-                                'relation:',
-                                error
-                            )
-                        }
-                    }
-
-                    delete couchdb.foreignKeys.runtime[change.id]
-                }
-
-                couchdb
-                    .lastRemoveDanglingForeignKeysChangesSequenceIdentifier =
-                        change.seq
-            }
-        )
-
-        const updateMaterializedViewsLock = new Lock()
-        void couchdb.updateMaterializedViewsChangesStream?.on(
-            'change',
-            async (change: ChangesResponseChange) => {
-                numberOfErrorsThrough = 0
-
-                for (const [id, viewConfiguration] of Object.entries(
-                    configuration.materializedViews
-                )) {
-                    const viewDocument: Partial<MaterializedViewDocument> = {
-                        [specialNames.id]: id
-                    }
-                    try {
-                        await updateMaterializedViewsLock.acquire(id)
-                        let hasChanges = false
-
-                        for (const [
-                            name, viewDataConfiguration
-                        ] of Object.entries(viewConfiguration))
-                            if (viewDataConfiguration.updateExpression) {
-                                const result = evaluate(
-                                    viewDataConfiguration.updateExpression,
-                                    {scope: {
-                                        deleted: false,
-                                        ...change,
-                                        document: change.doc
-                                    }}
-                                )
-
-                                if (result.error)
-                                    void log.warn(
-                                        'Could not execute update',
-                                        'expression "' +
-                                        viewDataConfiguration
-                                            .updateExpression +
-                                        `" for property "${name}" in view`,
-                                        `document "${id}":`,
-                                        result.error
-                                    )
-                                else if (result.result !== undefined) {
-                                    hasChanges = true
-                                    viewDocument[name] = result.result
-                                }
-                            }
-
-                        if (hasChanges)
-                            await couchdb.connection.put(viewDocument)
-                    } catch (error) {
-                        void log.warn('Updating view failed:', error)
-                    } finally {
-                        void updateMaterializedViewsLock.release(id)
-                    }
-                }
-
-                couchdb.lastUpdateMaterializedViewsChangesSequenceIdentifier =
-                    change.seq
-            }
-        )
-
-        void couchdb.changesStream.on(
-            'change',
-            async (change: ChangesResponseChange) => {
-                numberOfErrorsThrough = 0
-
-                await changesRunnerSemaphore.acquire()
-
-                try {
-                    await pluginAPI.callStack<State<ChangesResponseChange>>({
-                        ...state, data: change, hook: 'couchdbChange'
-                    })
-                    couchdb.lastChangesSequenceIdentifier = change.seq
-                } catch (error) {
-                    void log.error(
-                        'An error occurred during on change database hook:',
-                        error
-                    )
-                } finally {
-                    changesRunnerSemaphore.release()
-                }
-            }
-        )
+        attachForeignKeysUpdater(context)
+        attachDanglingForeignKeysRemover(context)
+        attachMaterializedViewsUpdater(context)
+        attachChangesHook(context)
 
         void log.info('Changes stream initialized.')
     }
+    const {handleError, resetNumberOfErrors} =
+        createChangesErrorHandler(context, initialize)
 
     if (configuration.attachAutoRestarter) {
         void initialize()

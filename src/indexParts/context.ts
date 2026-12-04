@@ -16,13 +16,16 @@
 // region imports
 import type {Mapping} from 'clientnode'
 
+import type {Semaphore} from 'clientnode'
+
 import type {
     Configuration,
     CoreConfiguration,
     CouchDB,
     Models,
     Services,
-    SpecialPropertyNames
+    SpecialPropertyNames,
+    State
 } from '../type'
 // endregion
 /**
@@ -66,4 +69,23 @@ export interface LoadServiceContext {
     specialNames: SpecialPropertyNames
     typeName: SpecialPropertyNames['type']
     urlPrefix: string
+}
+/**
+ * Values the post-loading service parts act on.
+ * @property changesRunnerSemaphore - Limits parallel change hook runs.
+ * @property configuration - Plugin configuration.
+ * @property couchdb - Plugin service.
+ * @property pluginAPI - Plugin api to trigger hooks with.
+ * @property resetNumberOfErrors - Resets the changes stream error counter.
+ * @property specialNames - Special property names.
+ * @property state - Application state.
+ */
+export interface PostLoadServiceContext {
+    changesRunnerSemaphore: Semaphore
+    configuration: CoreConfiguration
+    couchdb: CouchDB
+    pluginAPI: State['pluginAPI']
+    resetNumberOfErrors: () => void
+    specialNames: SpecialPropertyNames
+    state: State
 }

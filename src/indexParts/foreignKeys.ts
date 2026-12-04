@@ -16,13 +16,15 @@
 // region imports
 import type {Mapping} from 'clientnode'
 
-import type {Model, StaticForeignKeys} from '../type'
+import type {ChangesResponseChange, Model, StaticForeignKeys} from '../type'
 
-import {evaluateSelectorUntilLastObject, isObject, represent} from 'clientnode'
+import {
+    evaluateSelector, evaluateSelectorUntilLastObject, isObject, represent
+} from 'clientnode'
 
 import {log} from '../helper'
 
-import type {LoadServiceContext} from './context'
+import type {LoadServiceContext, PostLoadServiceContext} from './context'
 // endregion
 /**
  * Determines static foreign keys and provides the "removeDanglingForeignKeys"
@@ -182,4 +184,261 @@ export const addDanglingForeignKeysRemoval = (
                 }
         }
     }
+}
+/**
+ * Creates the changes streams to update and remove foreign keys continuing
+ * at the last processed sequences.
+ * @param context - Values to act on.
+ */
+export const createForeignKeysChangesStreams = (
+    context: Pick<
+        PostLoadServiceContext,
+        'configuration' | 'couchdb' | 'specialNames'
+    >
+): void => {
+    const {configuration, couchdb, specialNames} = context
+
+    if (Object.keys(couchdb.foreignKeys.static).length > 0) {
+        const updateForeignKeysChangesConfiguration =
+            configuration.updateForeignKeysChangesStream
+        if (
+            couchdb.lastUpdateForeignKeysChangesSequenceIdentifier !==
+                undefined
+        )
+            updateForeignKeysChangesConfiguration.since =
+                couchdb.lastUpdateForeignKeysChangesSequenceIdentifier
+        updateForeignKeysChangesConfiguration.selector = {
+            $or: Object
+                .keys(couchdb.foreignKeys.static)
+                .map((name) => (
+                    {[specialNames.type]: name}
+                ))
+        }
+        void log.info(
+            'Initialize changes stream to update foreign keys since',
+            `"${String(updateForeignKeysChangesConfiguration.since)}"`,
+            'with selector "' +
+            represent(updateForeignKeysChangesConfiguration.selector) +
+            '".'
+        )
+        couchdb.updateForeignKeysChangesStream =
+            couchdb.connection.changes(
+                updateForeignKeysChangesConfiguration
+            )
+
+        const removeDanglingForeignKeysChangesConfiguration =
+            configuration.removeDanglingForeignKeysChangesStream
+        if (
+            couchdb
+                .lastRemoveDanglingForeignKeysChangesSequenceIdentifier !==
+                undefined
+        )
+            removeDanglingForeignKeysChangesConfiguration.since =
+                couchdb
+                    .lastRemoveDanglingForeignKeysChangesSequenceIdentifier
+        removeDanglingForeignKeysChangesConfiguration.selector = {
+            $or: Array.from(new Set(Object
+                .values(couchdb.foreignKeys.static)
+                .flatMap((staticForeignKeys) =>
+                    staticForeignKeys.map(({targetModelName}) =>
+                        targetModelName
+                    )
+                )
+            )).map((targetModelName) =>
+                ({[specialNames.type]: targetModelName})
+            )
+        }
+        void log.info(
+            'Initialize changes stream to remove dangling foreign keys',
+            'since "' +
+            String(removeDanglingForeignKeysChangesConfiguration.since) +
+            '" with selector "' +
+            represent(
+                removeDanglingForeignKeysChangesConfiguration.selector
+            ) +
+            '".'
+        )
+        couchdb.removeDanglingForeignKeysChangesStream =
+            couchdb.connection.changes(
+                removeDanglingForeignKeysChangesConfiguration
+            )
+    }
+}
+/**
+ * Updates runtime foreign keys on changes of referencing documents.
+ * @param context - Values to act on.
+ */
+export const attachForeignKeysUpdater = (
+    context: Pick<
+        PostLoadServiceContext,
+        'couchdb' | 'resetNumberOfErrors' | 'specialNames'
+    >
+): void => {
+    const {couchdb, resetNumberOfErrors, specialNames} = context
+
+    void couchdb.updateForeignKeysChangesStream?.on(
+        'change',
+        async (change: ChangesResponseChange) => {
+            resetNumberOfErrors()
+
+            /*
+                We clear all references to this document since we build
+                them up again afterward.
+            */
+            for (const [documentID, runtimeForeignKeys] of Object.entries(
+                couchdb.foreignKeys.runtime
+            ))
+                couchdb.foreignKeys.runtime[documentID] =
+                    runtimeForeignKeys.filter(({id}) => id !== change.id)
+
+            if (!change.deleted) {
+                let documents = (await couchdb.connection.find({
+                    selector: {[specialNames.id]: change.id},
+                    fields: [specialNames.type]
+                })).docs
+
+                if (documents.length === 0)
+                    void log.warn(
+                        `Could not find document with id "${change.id}"`,
+                        'remembered as foreign key source.'
+                    )
+                else {
+                    const document = documents[0]
+
+                    const selectors: Array<Array<string>> =
+                        couchdb.foreignKeys.static[document[
+                            specialNames.type
+                        ] as string].map(({propertySelector}) =>
+                            propertySelector
+                        )
+
+                    documents = (await couchdb.connection.find({
+                        selector: {[specialNames.id]: change.id},
+                        fields: selectors.map((selector) =>
+                            selector.join('.')
+                        )
+                    })).docs
+
+                    if (documents.length === 0)
+                        void log.warn(
+                            'Could not find document with id',
+                            `"${change.id}" remembered as foreign`,
+                            'key source.'
+                        )
+                    else {
+                        const document = documents[0]
+
+                        for (const selector of selectors) {
+                            const documentIDs =
+                                ([] as Array<string>).concat(
+                                    evaluateSelector(selector, document)
+                                )
+
+                            for (const documentID of documentIDs)
+                                if (documentID) {
+                                    if (!Object.prototype.hasOwnProperty
+                                        .call(
+                                            couchdb.foreignKeys.runtime,
+                                            documentID
+                                        )
+                                    )
+                                        couchdb.foreignKeys
+                                            .runtime[documentID] = []
+
+                                    couchdb.foreignKeys.runtime[documentID]
+                                        .push({
+                                            propertySelector: selector,
+                                            id: change.id
+                                        })
+                                }
+                        }
+                    }
+                }
+            }
+
+            couchdb.lastUpdateForeignKeysChangesSequenceIdentifier =
+                change.seq
+        }
+    )
+}
+/**
+ * Removes references to deleted documents.
+ * @param context - Values to act on.
+ */
+export const attachDanglingForeignKeysRemover = (
+    context: Pick<
+        PostLoadServiceContext,
+        'couchdb' | 'resetNumberOfErrors' | 'specialNames'
+    >
+): void => {
+    const {couchdb, resetNumberOfErrors, specialNames} = context
+
+    void couchdb.removeDanglingForeignKeysChangesStream?.on(
+        'change',
+        async (change: ChangesResponseChange) => {
+            resetNumberOfErrors()
+
+            if (
+                change.deleted &&
+                Object.prototype.hasOwnProperty.call(
+                    couchdb.foreignKeys.runtime, change.id
+                )
+            ) {
+                for (const {propertySelector, id} of
+                    couchdb.foreignKeys.runtime[change.id]
+                ) {
+                    const selector = propertySelector.join('.')
+                    const documents = (await couchdb.connection.find({
+                        selector: {[specialNames.id]: id},
+                        fields: [specialNames.id, selector]
+                    })).docs
+
+                    if (documents.length === 0) {
+                        void log.warn(
+                            `Could not find document with id "${id}"`,
+                            'remembered as foreign key source.'
+                        )
+                        continue
+                    }
+
+                    const document = documents[0]
+
+                    const [object, lastKey] =
+                        evaluateSelectorUntilLastObject(selector, document)
+                    const key = lastKey as unknown as string
+                    const value = object[key]
+
+                    void log.info(
+                        'Found dangling document reference',
+                        `(${change.id}) in document`,
+                        `${represent(document)} in property`,
+                        `"${selector}". Removing the reference.`
+                    )
+
+                    if (Array.isArray(value))
+                        object[key] = value
+                            .filter((id) => id !== change.id)
+                    else
+                        object[key] = null
+
+                    document[specialNames.revision] = '0-latest'
+                    try {
+                        await couchdb.connection.put(document)
+                    } catch (error) {
+                        void log.warn(
+                            'Could not remove dangling foreign key',
+                            'relation:',
+                            error
+                        )
+                    }
+                }
+
+                delete couchdb.foreignKeys.runtime[change.id]
+            }
+
+            couchdb
+                .lastRemoveDanglingForeignKeysChangesSequenceIdentifier =
+                    change.seq
+        }
+    )
 }
