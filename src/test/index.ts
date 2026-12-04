@@ -24,10 +24,11 @@ import {copy} from 'clientnode'
 import {pluginAPI} from 'web-node'
 import webNodePackageConfiguration from 'web-node/package.json'
 
-import {describe, expect, test} from '@jest/globals'
+import {describe, expect, jest, test} from '@jest/globals'
 import {
     loadService, postLoadService, preLoadService, shouldExit
 } from '../index'
+import {log} from '../helper'
 import packageConfiguration from '../../package.json'
 // endregion
 describe('index', (): void => {
@@ -292,6 +293,8 @@ describe('index', (): void => {
         test('ensure matching passwords and roles of present users', async (
         ): Promise<void> => {
             const calls: Array<string> = []
+            const warn = jest.spyOn(log, 'warn')
+                .mockImplementation(() => Promise.resolve())
             const storedCredentials = {
                 // eslint-disable-next-line camelcase
                 derived_key: '42ae3fca566a7f38dfe9f3090a5d741ead5e9ec0',
@@ -349,6 +352,16 @@ describe('index', (): void => {
                     '_users.put:org.couchdb.user:f',
                     '_users.close'
                 ])
+
+            const warnings = warn.mock.calls.map(
+                (parameters: Array<unknown>): string => parameters.join(' ')
+            )
+            warn.mockRestore()
+            expect(warnings).toStrictEqual(['d', 'e'].map((name: string) =>
+                expect.stringContaining(
+                    `Database user "${name}" has no password configured`
+                )
+            ))
         })
     })
     // endregion

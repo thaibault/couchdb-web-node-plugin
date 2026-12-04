@@ -51,6 +51,7 @@ import {
     getConnectorOptions,
     getPouchDBPlugin,
     initializeConnection,
+    log,
     removeDeprecatedIndexes,
     TOGGLE_LATEST_REVISION_DETERMINING,
     waitWithTimeout,
@@ -165,9 +166,18 @@ describe('helper', (): void => {
         )).rejects.toThrow(/^Description couldn't be installed\/updated: /)
     })
     test('waitWithTimeout', async (): Promise<void> => {
-        await expect(waitWithTimeout(
-            new Promise<void>(NOOP), .01, 'never resolving promise'
-        )).resolves.toBeUndefined()
+        const warn = jest.spyOn(log, 'warn')
+            .mockImplementation(() => Promise.resolve())
+        try {
+            await expect(waitWithTimeout(
+                new Promise<void>(NOOP), .01, 'never resolving promise'
+            )).resolves.toBeUndefined()
+            expect(warn).toHaveBeenCalledTimes(1)
+            expect(warn.mock.calls[0].join(' '))
+                .toContain('waiting for never resolving promise')
+        } finally {
+            warn.mockRestore()
+        }
 
         jest.useFakeTimers()
         try {
@@ -594,6 +604,9 @@ describe('helper', (): void => {
             expect(numberOfRequests).toStrictEqual(3)
         })
         test('respects "retry-after" header', async (): Promise<void> => {
+            const warn = jest.spyOn(log, 'warn')
+                .mockImplementation(() => Promise.resolve())
+
             // Delay in seconds.
             replies = [[503, {'retry-after': '0'}]]
             await expect(getFetch()(url)).resolves
@@ -621,6 +634,19 @@ describe('helper', (): void => {
             }
 
             expect(numberOfRequests).toStrictEqual(10)
+
+            const warnings = warn.mock.calls.map(
+                (parameters: Array<unknown>): string => parameters.join(' ')
+            )
+            warn.mockRestore()
+            expect(warnings).toStrictEqual([
+                expect.stringContaining(
+                    'retry time recommendation from server is in the past'
+                ),
+                expect.stringContaining(
+                    'further in the future than the configured maximum'
+                )
+            ])
         })
         test('forwards client side errors without retrying', async (
         ): Promise<void> => {
