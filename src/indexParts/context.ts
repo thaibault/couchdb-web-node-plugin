@@ -58,12 +58,12 @@ export interface LoadServiceContext {
     couchdb: CouchDB
     databaseHelperCode: string
     headers: Mapping
-    idName: string
+    idName: SpecialPropertyNames['id']
     modelConfiguration: CoreConfiguration['model']
     models: Models
-    revisionName: string
+    revisionName: SpecialPropertyNames['revision']
     services: Services
     specialNames: SpecialPropertyNames
-    typeName: string
+    typeName: SpecialPropertyNames['type']
     urlPrefix: string
 }

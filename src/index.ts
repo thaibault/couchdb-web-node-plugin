@@ -17,21 +17,17 @@
     endregion
 */
 // region imports
-import type {File, Mapping, PlainObject, ProcessCloseReason} from 'clientnode'
+import type {Mapping, ProcessCloseReason} from 'clientnode'
 import type {PluginPromises} from 'web-node/type'
 
 import type {
     ChangesResponseChange,
     ChangesStream,
-    Constraint,
     DatabaseError,
-    Document,
     FullDocument,
-    Index,
     InPlaceRunner,
     LocalDatabaseConfiguration,
     MaterializedViewDocument,
-    Migrator,
     Model,
     Models,
     PluginHandler,
@@ -49,38 +45,29 @@ import {
     evaluateSelector,
     evaluateSelectorUntilLastObject,
     globalContext,
-    isDirectory,
     isFile,
     isObject,
     Lock,
-    NOOP,
     represent,
     Semaphore,
-    timeout,
-    UTILITY_SCOPE,
-    walkDirectoryRecursively
+    timeout
 } from 'clientnode'
 import {readFile, unlink} from 'fs/promises'
-import {basename, extname, resolve} from 'path'
+import {resolve} from 'path'
 import {fileURLToPath} from 'url'
 import PouchDBMemoryPlugin from 'pouchdb-adapter-memory'
 import PouchDBFindPlugin from 'pouchdb-find'
 import PouchDB from 'pouchdb-node'
 import PouchDBValidationPlugin from 'pouchdb-validation'
 
-import databaseHelper, {validateDocumentUpdate} from './databaseHelper'
+import {validateDocumentUpdate} from './databaseHelper'
 import {
-    determineModelRolesMapping,
-    determineGenericIndexablePropertyNames,
-    ensureValidationDocumentPresence,
     applyModelsInheritance,
     getConnectorOptions,
     getEffectiveURL,
     getPouchDBPlugin,
     initializeConnection,
-    log,
-    mayStripRepresentation,
-    removeDeprecatedIndexes
+    log
 } from './helper'
 import {restart, start, stop} from './server'
 import {determineRunner} from './indexParts/runner'
@@ -88,6 +75,11 @@ import {ensureAdminUser, ensureUsers} from './indexParts/users'
 import {
     applyDatabaseConfiguration, ensureSecuritySettings
 } from './indexParts/databaseConfiguration'
+import {
+    checkConstraintDescriptions, updateValidationDesignDocuments
+} from './indexParts/validation'
+import {runAutoMigration} from './indexParts/migration'
+import {compactDatabase, updateGenericIndexes} from './indexParts/indexes'
 // endregion
 /**
  * Launches an application server und triggers all some pluginable hooks on
@@ -521,419 +513,34 @@ export const loadService = async (state: State): Promise<PluginPromises> => {
             resolve(fileURLToPath(import.meta.url), '..', 'databaseHelper.cjs'),
             {encoding: configuration.core.encoding, flag: 'r'}
         )
-        // region generate/update authentication/validation code
-        for (const type of [
-            {
-                description: 'Authorization',
-                methodName: 'authorize',
-                name: 'authorization',
-                serializedParameter:
-                    JSON.stringify(determineModelRolesMapping(
-                        configuration.couchdb.model
-                    )) +
-                    ', false, ' +
-                    JSON.stringify(
-                        configuration.couchdb.model.property.name.special
-                    )
-            },
-            {
-                description: 'Model specification',
-                methodName: 'validateDocumentUpdate',
-                name: 'validation',
-                serializedParameter:
-                    `${JSON.stringify(modelConfiguration)}, ` +
-                    JSON.stringify(models)
-            }
-        ] as const) {
-            /*
-                NOTE: This code should be widely supported since no transpiler
-                can interact here easily.
-                NOTE: The "require" function is provided by the couchdb
-                environment and not a node commonjs module loading method.
-            */
-            const code: string = 'function(...parameters) {\n' +
-                `    return require('helper').${type.methodName}` +
-                    `(...parameters.concat([${type.serializedParameter}]` +
-                    '))\n' +
-                '}'
-
-            try {
-                /* eslint-disable @typescript-eslint/no-implied-eval */
-                new Function(`return ${code}`)
-                /* eslint-enable @typescript-eslint/no-implied-eval */
-            } catch (error) {
-                throw new Error(
-                    `Generated ${type.name} code "${code}" doesn't compile:` +
-                    ` ${represent(error)}`,
-                    {cause: error}
-                )
-            }
-
-            if (configuration.core.debug)
-                void log.debug(`${type.name} code: \n\n"${code}" integrated.`)
-
-            await ensureValidationDocumentPresence(
-                couchdb.connection,
-                type.name,
-                {
-                    helper: databaseHelperCode,
-                    // eslint-disable-next-line camelcase
-                    validate_doc_update: code
-                },
-                type.description,
-                true,
-                idName,
-                revisionName,
-                specialNames.designDocumentNamePrefix
-            )
-        }
-        // endregion
-        // region check if all constraint descriptions compile
-        for (const [modelName, model] of Object.entries(models))
-            for (const [name, specification] of Object.entries(model))
-                if (([
-                    specialNames.constraint.execution,
-                    specialNames.constraint.expression
-                ] as Array<string>).includes(name)) {
-                    for (const constraint of (
-                        [] as Array<Constraint>
-                    ).concat(specification as Array<Constraint>))
-                        if (constraint.description)
-                            /*
-                                eslint-disable
-                                @typescript-eslint/no-implied-eval
-                            */
-                            try {
-                                new Function(
-                                    `return ${constraint.description}`
-                                )
-                            } catch (error) {
-                                throw new Error(
-                                    `Specified constraint description "` +
-                                    `${constraint.description}" for model ` +
-                                    `"${modelName}" doesn't compile: ` +
-                                    represent(error),
-                                    {cause: error}
-                                )
-                            }
-                            /*
-                                eslint-enable
-                                @typescript-eslint/no-implied-eval
-                            */
-                } else
-                    for (const type of [
-                        'conflictingConstraintExpression',
-                        'conflictingConstraintExecution',
-                        'constraintExpression',
-                        'constraintExecution'
-                    ] as const)
-                        if (isObject(specification)) {
-                            const constraint: (Constraint | null | undefined) =
-                                (specification as PropertyDefinition)[
-                                    type
-                                ]
-
-                            /*
-                                eslint-disable
-                                @typescript-eslint/no-implied-eval
-                            */
-                            if (constraint?.description)
-                                try {
-                                    new Function(constraint.description)
-                                } catch (error) {
-                                    throw new Error(
-                                        'Specified constraint ' +
-                                        'description "' +
-                                        constraint.description +
-                                        `" for model "${modelName}" in ` +
-                                        `property "${name}" as "${type}"` +
-                                        ' doesn\'t compile: ' +
-                                        represent(error),
-                                        {cause: error}
-                                    )
-                                }
-                            /*
-                                eslint-enable
-                                @typescript-eslint/no-implied-eval
-                            */
-                        }
-        // endregion
+        await updateValidationDesignDocuments({
+            configuration,
+            couchdb,
+            databaseHelperCode,
+            idName,
+            modelConfiguration,
+            models,
+            revisionName,
+            specialNames
+        })
+        checkConstraintDescriptions({models, specialNames})
     }
 
-    // region run auto-migration
-    if (configuration.couchdb.model.autoMigrationPath) {
-        const migrators: Mapping<Migrator> = {}
-        if (await isDirectory(resolve(
-            configuration.couchdb.model.autoMigrationPath
-        )))
-            for (const file of await walkDirectoryRecursively(
-                resolve(configuration.couchdb.model.autoMigrationPath),
-                configuration.couchdb.debug ?
-                    NOOP :
-                    (file: File) =>
-                        !['debug', 'deprecated'].includes(file.name)
-            )) {
-                const extension = extname(file.name)
-                const name = basename(file.name, extension)
-
-                if (extension === '.json') {
-                    let documents: Array<Document>
-                    try {
-                        documents = ([] as Array<Document>).concat(
-                            JSON.parse(await readFile(
-                                file.path,
-                                {
-                                    encoding: configuration.core.encoding,
-                                    flag: 'r'
-                                }
-                            )) as Document
-                        )
-                    } catch (error) {
-                        throw new Error(
-                            `Parsing document "${file.path}" to include ` +
-                            'by automigration of has failed: ' +
-                            represent(error),
-                            {cause: error}
-                        )
-                    }
-
-                    if (documents.length === 1) {
-                        if (!documents[0][idName])
-                            documents[0][idName] = name
-                        if (!documents[0][revisionName])
-                            documents[0][revisionName] = '0-upsert'
-                    }
-
-                    for (const document of documents) {
-                        try {
-                            await couchdb.connection.put(document)
-                        } catch (error) {
-                            if ((
-                                error as {forbidden?: string}
-                            ).forbidden?.startsWith('NoChange:'))
-                                void log.info(
-                                    `Including document "${document[idName]}"`,
-                                    'of type',
-                                    `"${document[typeName] as string}" hasn't`,
-                                    'changed existing document.'
-                                )
-                            throw new Error(
-                                `Migrating document ` +
-                                `"${document[idName]}" of type ` +
-                                `"${document[typeName] as string}" has ` +
-                                `failed: ${represent(error)}`,
-                                {cause: error}
-                            )
-                        }
-
-                        void log.info(
-                            `Including document "${document[idName]}" of`,
-                            `type "${document[typeName] as string}" was`,
-                            'successful.'
-                        )
-                    }
-                } else if (['.js'].includes(extname(file.name)))
-                    migrators[file.path] = (await import(
-                        /* webpackIgnore: true */
-                        file.path
-                    )).default as Migrator
-            }
-        // region ensure all constraints to have a consistent initial state
-        for (const retrievedDocument of (
-            await couchdb.connection.allDocs<PlainObject>({
-                // eslint-disable-next-line camelcase
-                include_docs: true
-            })
-        ).rows)
-            if (!(
-                typeof retrievedDocument.id === 'string' &&
-                retrievedDocument.id.startsWith(
-                    configuration.couchdb.model.property.name.special
-                        .designDocumentNamePrefix
-                )
-            )) {
-                const document = retrievedDocument.doc as FullDocument
-                let newDocument: FullDocument = copy(document)
-                newDocument[
-                    configuration.couchdb.model.property.name.special
-                        .updateStrategy
-                ] = 'migrate'
-
-                for (const name of Object.keys(migrators).sort()) {
-                    let result: Document | null
-                    try {
-                        result = migrators[name](
-                            newDocument as Document,
-                            {
-                                ...UTILITY_SCOPE,
-
-                                configuration,
-
-                                databaseHelper,
-
-                                idName,
-                                typeName,
-
-                                migrators,
-                                models,
-                                modelConfiguration,
-
-                                selfFilePath: name,
-
-                                services
-                            }
-                        )
-                    } catch (error) {
-                        throw new Error(
-                            `Running migrater "${name}" in document ` +
-                            mayStripRepresentation(
-                                document,
-                                configuration.couchdb
-                                    .maximumRepresentationTryLength,
-                                configuration.couchdb
-                                    .maximumRepresentationLength
-                            ) +
-                            `" failed: ${represent(error)}`,
-                            {cause: error}
-                        )
-                    }
-
-                    if (result) {
-                        newDocument = result as FullDocument
-
-                        void log.info(
-                            `Running migrater "${name}" for document`,
-                            `"${newDocument[idName]}" (of type`,
-                            `"${newDocument[typeName]}") was successful.`
-                        )
-                    }
-                }
-                /*
-                    Auto migration can:
-
-                    - Remove not specified old properties.
-                    - Add properties whose are missing and a default value is
-                      specified.
-                    - Trim existing strings if newly specified.
-                    - Remove property values if there values equals to an empty
-                      instance and the "emptyEqualsNull" property is set.
-                    - Migrate types if old type "_oldType" is mentioned and
-                      given data matches newly specified schema (you can also
-                      provide a list of old types).
-                    - Renames property names if "oldName" is provided in
-                      property specification (you can also provide a list of
-                      old names).
-                */
-                const result = couchdb.validateDocument(
-                    newDocument,
-                    {checkPublicModelType: true, oldDocument: document}
-                )
-                if (result !== true)
-                    if (Object.prototype.hasOwnProperty.call(
-                        result, 'forbidden'
-                    ))
-                        void log.warn(
-                            `Document "` +
-                            mayStripRepresentation(
-                                document,
-                                configuration.couchdb
-                                    .maximumRepresentationTryLength,
-                                configuration.couchdb
-                                    .maximumRepresentationLength
-                            ) +
-                            `" doesn't satisfy its schema (and can not be`,
-                            `migrated automatically): ${represent(result)}`
-                        )
-                    else
-                        throw result
-                try {
-                    await couchdb.connection.put(newDocument)
-                } catch (error) {
-                    throw new Error(
-                        `Replacing auto migrated document ` +
-                        `"${newDocument[idName]}" has failed: ` +
-                        represent(error),
-                        {cause: error}
-                    )
-                }
-
-                void log.info(
-                    `Auto migrating document "${newDocument[idName]}" was`,
-                    'successful.'
-                )
-            }
-        // endregion
-    }
-    // endregion
-    // region create/remove needed/unneeded generic indexes
-    await removeDeprecatedIndexes(
-        couchdb.connection, models, configuration.couchdb.model
-    )
-
-    const genericIndexes: Array<Index> = (
-        await couchdb.connection.getIndexes()
-    ).indexes
-        .filter((index) => index.name.endsWith('-GenericIndex'))
-
-    if (
-        configuration.couchdb.createGenericFlatIndex &&
-        (
-            configuration.couchdb.model.autoMigrationPath ||
-            genericIndexes.length === 0
-        )
-    )
-        // region create type & type + indexable property indexes
-        for (const [modelName, model] of Object.entries(models))
-            if ((new RegExp(
-                configuration.couchdb.model.property.name.typePattern.public
-            )).test(modelName)) {
-                await couchdb.connection.createIndex({index: {
-                    ddoc: `${modelName}-GenericIndex`,
-                    fields: [typeName],
-                    name: `${modelName}-GenericIndex`
-                }})
-
-                for (
-                    const propertyName of
-                    determineGenericIndexablePropertyNames(
-                        configuration.couchdb.model, model
-                    )
-                ) {
-                    const name = `${modelName}-${propertyName}-GenericIndex`
-                    let found = false
-
-                    for (const index of genericIndexes)
-                        if (index.name === name) {
-                            found = true
-
-                            break
-                        }
-
-                    if (!found)
-                        await couchdb.connection.createIndex({
-                            index: {
-                                ddoc: name,
-                                fields: [typeName, propertyName],
-                                name
-                            }
-                        })
-                }
-            }
-        // endregion
-    // endregion
+    await runAutoMigration({
+        configuration,
+        couchdb,
+        idName,
+        modelConfiguration,
+        models,
+        revisionName,
+        services,
+        typeName
+    })
+    await updateGenericIndexes({configuration, couchdb, models, typeName})
     await couchdb.reinitializeMaterializedViews()
     if (Object.keys(couchdb.foreignKeys.static).length > 0)
         await couchdb.removeDanglingForeignKeys()
-    // region initial compaction
-    if (configuration.couchdb.model.triggerInitialCompaction)
-        try {
-            await couchdb.connection.compact()
-        } catch (error) {
-            void log.warn(
-                `Initial database compaction has failed: ${represent(error)}`
-            )
-        }
-    // endregion
+    await compactDatabase({configuration, couchdb})
 
     return {couchdb: promise}
 }
