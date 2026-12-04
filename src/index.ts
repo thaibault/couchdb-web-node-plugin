@@ -23,7 +23,6 @@ import type {PluginPromises} from 'web-node/type'
 import type {
     ChangesResponseChange,
     ChangesStream,
-    Connection,
     Constraint,
     DatabaseError,
     Document,
@@ -76,14 +75,19 @@ import {
     ensureValidationDocumentPresence,
     applyModelsInheritance,
     getConnectorOptions,
-    getEffectiveURL, getPouchDBPlugin,
+    getEffectiveURL,
+    getPouchDBPlugin,
     initializeConnection,
     log,
     mayStripRepresentation,
-    removeDeprecatedIndexes,
-    waitWithTimeout
+    removeDeprecatedIndexes
 } from './helper'
-import {isMatchingPassword, restart, start, stop} from './server'
+import {restart, start, stop} from './server'
+import {determineRunner} from './indexParts/runner'
+import {ensureAdminUser, ensureUsers} from './indexParts/users'
+import {
+    applyDatabaseConfiguration, ensureSecuritySettings
+} from './indexParts/databaseConfiguration'
 // endregion
 /**
  * Launches an application server und triggers all some pluginable hooks on
@@ -107,66 +111,7 @@ export const preLoadService = async ({
     if (!Object.prototype.hasOwnProperty.call(couchdb, 'server')) {
         couchdb.server = {} as Services['couchdb']['server']
 
-        // region search for an available database server variant
-        const triedPaths: Array<string> = []
-        let runnerFound = false
-        for (const runner of (
-            [] as Array<BinaryRunner | InPlaceRunner>
-        ).concat(configuration.runner.variants)) {
-            if ((runner as InPlaceRunner).packages) {
-                const inPlaceRunner = runner as InPlaceRunner
-                runnerFound = true
-                for (const name of inPlaceRunner.packages)
-                    try {
-                        await eval(`import('${name}')`)
-                    } catch (_error) {
-                        runnerFound = false
-                        break
-                    }
-
-                if (runnerFound) {
-                    couchdb.server.runner = inPlaceRunner
-                    break
-                }
-
-                continue
-            }
-
-            const binaryRunner = runner as BinaryRunner
-
-            for (const directoryPath of (
-                ([] as Array<string>).concat(binaryRunner.locations)
-            )) {
-                for (const name of (
-                    ([] as Array<string>).concat(binaryRunner.names)
-                )) {
-                    const binaryFilePath: string = resolve(directoryPath, name)
-                    triedPaths.push(binaryFilePath)
-
-                    if (await isFile(binaryFilePath)) {
-                        binaryRunner.binaryFilePath = binaryFilePath
-                        couchdb.server.runner = binaryRunner
-                        runnerFound = true
-
-                        break
-                    }
-                }
-
-                if (runnerFound)
-                    break
-            }
-
-            if (runnerFound)
-                break
-        }
-
-        if (!runnerFound)
-            void log.info(
-                'No couchdb runner found via files in one of the following',
-                `locations: "${triedPaths.join('", "')}". Running pouchdb`,
-                'locally.'
-            )
-        // endregion
+        await determineRunner({configuration, couchdb})
     }
 
     if (!Object.prototype.hasOwnProperty.call(couchdb, 'connector')) {
@@ -539,390 +484,16 @@ export const loadService = async (state: State): Promise<PluginPromises> => {
         'Content-Type': 'application/json'
     }
 
-    // region ensure presence of global admin user
-    if (configuration.couchdb.ensureAdminPresence) {
-        /**
-         * Creates the configured admin user via the admin configuration api.
-         * @returns Promise resolving to the fetch response.
-         */
-        const createAdminUser = () => {
-            void log.info(
-                'No admin user available. Automatically creating admin user',
-                `"${configuration.couchdb.admin.name}".`
-            )
+    await ensureAdminUser({configuration, couchdb, urlPrefix})
+    await ensureUsers({configuration, couchdb, urlPrefix})
 
-            if (!globalContext.fetch)
-                throw new Error('Missing fetch implementation.')
-
-            return globalContext.fetch(
-                `${urlPrefix}/` +
-                `${couchdb.server.runner.adminUserConfigurationPath}/` +
-                configuration.couchdb.admin.name,
-                {
-                    body: `"${configuration.couchdb.admin.password}"`,
-                    method: 'PUT'
-                }
-            )
-        }
-
-        const unauthenticatedUserDatabaseConnection =
-            new couchdb.connector(
-                `${urlPrefix}/_users`,
-                getConnectorOptions(configuration.couchdb.connector)
-            ) as Connection
-
-        try {
-            // NOTE: We check if we are in admin party mode.
-            await unauthenticatedUserDatabaseConnection.allDocs({limit: 1})
-            await createAdminUser()
-        } catch (error) {
-            /*
-                If we get an "unauthorized" error, an admin user is already
-                present.
-            */
-            if ((error as DatabaseError).name !== 'unauthorized')
-                if ((error as DatabaseError).name === 'not_found')
-                    await createAdminUser()
-                else
-                    void log.error(
-                        `Can't check for admin user or create a new one:`,
-                        `"${configuration.couchdb.admin.name}":`,
-                        represent(error)
-                    )
-        } finally {
-            await waitWithTimeout(
-                unauthenticatedUserDatabaseConnection.close(),
-                configuration.couchdb.closeTimeoutInSeconds,
-                'unauthenticated user database client connection to close'
-            )
-        }
-
-        // NOTE: Check if newly created admin user is able to log in.
-        const authenticatedUserDatabaseConnection = new couchdb.connector(
-            `${urlPrefix}/_users`,
-            {
-                ...getConnectorOptions(configuration.couchdb.connector),
-                auth: {
-                    username: configuration.couchdb.admin.name,
-                    password: configuration.couchdb.admin.password
-                }
-            }
-        ) as Connection
-
-        try {
-            await authenticatedUserDatabaseConnection.allDocs({limit: 1})
-        } catch (error) {
-            void log.error(
-                `Can't login as admin user`,
-                `"${configuration.couchdb.admin.name}":`,
-                represent(error)
-            )
-        } finally {
-            await waitWithTimeout(
-                authenticatedUserDatabaseConnection.close(),
-                configuration.couchdb.closeTimeoutInSeconds,
-                'authenticated user database client connection to close'
-            )
-        }
-    }
-    // endregion
-    // region ensure presence of regular users
-    if (configuration.couchdb.ensureUserPresence) {
-        const userDatabaseConnection = new couchdb.connector(
-            `${urlPrefix}/_users`,
-            {
-                ...getConnectorOptions(configuration.couchdb.connector),
-                auth: {
-                    username: configuration.couchdb.admin.name,
-                    password: configuration.couchdb.admin.password
-                }
-            }
-        ) as Connection
-
-        try {
-            for (const {name, password, roles} of configuration.couchdb.users) {
-                /*
-                    NOTE: A user without password can't log in and would
-                    prevent a later configured password from being applied.
-                */
-                if (!password) {
-                    void log.warn(
-                        `Database user "${name}" has no password configured`,
-                        'and will neither be created nor updated.'
-                    )
-
-                    continue
-                }
-
-                const id = `org.couchdb.user:${name}`
-
-                let userDocument: (
-                    PouchDB.Core.ExistingDocument<
-                        Parameters<typeof isMatchingPassword>[0] &
-                        {roles?: unknown}
-                    > | null
-                )
-                try {
-                    userDocument = await userDatabaseConnection.get(id)
-                } catch (error) {
-                    if ((error as {name: string}).name !== 'not_found')
-                        throw new Error(
-                            `Couldn't check for presence of user "${name}": ` +
-                            represent(error),
-                            {cause: error}
-                        )
-
-                    userDocument = null
-                }
-
-                if (userDocument) {
-                    const updates: Mapping<unknown> = {}
-                    if (!await isMatchingPassword(userDocument, password))
-                        updates.password = password
-                    /*
-                        NOTE: Configured roles are authoritative so roles
-                        added manually get removed.
-                    */
-                    const storedRoles = Array.isArray(userDocument.roles) ?
-                        (userDocument.roles as Array<string>) :
-                        []
-                    if (
-                        [...storedRoles].sort().join('\n') !==
-                        [...roles].sort().join('\n')
-                    )
-                        updates.roles = roles
-
-                    const updatedProperties = Object.keys(updates)
-                    const description = updatedProperties.join(' and ')
-                    if (updatedProperties.length === 0)
-                        continue
-
-                    void log.info(
-                        `Update ${description} of`,
-                        `database user "${name}".`
-                    )
-
-                    try {
-                        await userDatabaseConnection.put({
-                            ...userDocument, ...updates
-                        })
-                    } catch (error) {
-                        throw new Error(
-                            `Couldn't update ${description} of user` +
-                            ` "${name}": ${represent(error)}`,
-                            {cause: error}
-                        )
-                    }
-
-                    continue
-                }
-
-                void log.info(`Create missing database user "${name}".`)
-
-                try {
-                    await userDatabaseConnection.put({
-                        [configuration.couchdb.model.property.name.special.id]:
-                            id,
-                        name,
-                        password,
-                        roles,
-                        type: 'user'
-                    })
-                } catch (error) {
-                    throw new Error(
-                        `Couldn't create missing user "${name}": ` +
-                        represent(error),
-                        {cause: error}
-                    )
-                }
-            }
-        } finally {
-            await waitWithTimeout(
-                userDatabaseConnection.close(),
-                configuration.couchdb.closeTimeoutInSeconds,
-                'user database client connection to close'
-            )
-        }
-    }
-    // endregion
-
-    // region apply database/rest api configuration
-    if (
-        configuration.couchdb.model.updateConfiguration &&
-        !(Object.prototype.hasOwnProperty.call(
-            couchdb.server.runner, 'packages'
-        ))
-    ) {
-        const runner = couchdb.server.runner as BinaryRunner
-        for (const prefix of runner.configuration.prefixes)
-            for (const [subPath, value] of Object.entries(
-                runner.configuration.values
-            )) {
-                const fullPath =
-                    `/${prefix}${prefix.trim() ? '/' : ''}${subPath}`
-                const url = `${urlPrefix}${fullPath}`
-
-                let response: Response | undefined
-                try {
-                    response = await globalContext.fetch(
-                        url, {headers: authorizationHeader}
-                    )
-                } catch (error) {
-                    void log.warn(
-                        `Configuration "${fullPath}" (with desired value`,
-                        `[${represent(value)}]) couldn't be determined:`,
-                        represent(error)
-                    )
-                }
-
-                if (response)
-                    if (response.ok) {
-                        let changeNeeded = true
-                        if (typeof response.text === 'function')
-                            try {
-                                changeNeeded = (
-                                    value !== await response[
-                                        typeof value === 'string' ?
-                                            'text' :
-                                            'json'
-                                    ]()
-                                )
-                            } catch (error) {
-                                void log.warn(
-                                    'Error checking current value of',
-                                    `"${fullPath}" to be`,
-                                    `[${represent(value)}]:`,
-                                    represent(error)
-                                )
-                            }
-
-                        if (changeNeeded)
-                            try {
-                                await globalContext.fetch(
-                                    url,
-                                    {
-                                        body: `"${value as string}"`,
-                                        headers: authorizationHeader,
-                                        method: 'PUT'
-                                    }
-                                )
-                            } catch (error) {
-                                void log.error(
-                                    `Configuration "${fullPath}" couldn't be`,
-                                    `applied to [${represent(value)}]:`,
-                                    represent(error)
-                                )
-                            }
-                        else
-                            void log.info(
-                                `Configuration "${fullPath}" is already set`,
-                                `to desired value [${represent(value)}].`
-                            )
-                    } else
-                        void log.info(
-                            `Configuration "${fullPath}" does not exist`,
-                            `(desired value [${represent(value)}]). Response`,
-                            `code is ${String(response.status)}.`
-                        )
-            }
-    }
-    // endregion
+    await applyDatabaseConfiguration(
+        {authorizationHeader, configuration, couchdb, urlPrefix}
+    )
 
     await initializeConnection(services, configuration)
 
-    // region ensure presence of database security settings
-    if (configuration.couchdb.ensureSecuritySettingsPresence) {
-        const {headers: givenAuthorizationHeaders} = await globalContext.fetch(
-            `${urlPrefix}/_session`,
-            {
-                body: JSON.stringify({
-                    name: configuration.couchdb.admin.name,
-                    password: configuration.couchdb.admin.password
-                }),
-                headers: {...headers},
-                method: 'POST'
-            }
-        )
-        const authorizationHeader = {
-            Cookie: givenAuthorizationHeaders.get('set-cookie') as string
-        }
-
-        const securityConfigurations = configuration.couchdb.security
-        for (const [databaseName, securityObject] of Object.entries(
-            securityConfigurations
-        )) {
-            if (databaseName === '_default')
-                continue
-
-            const fullSecurityObject = securityObject
-            if (databaseName !== '_users') {
-                if (!fullSecurityObject.admins)
-                    fullSecurityObject.admins = {names: [], roles: []}
-
-                if (securityConfigurations._default.admins) {
-                    if (securityConfigurations._default.admins.names)
-                        fullSecurityObject.admins.names =
-                            securityConfigurations._default.admins.names.concat(
-                                fullSecurityObject.admins.names ?? []
-                            )
-                    if (securityConfigurations._default.admins.roles)
-                        fullSecurityObject.admins.roles =
-                            securityConfigurations._default.admins.roles.concat(
-                                fullSecurityObject.admins.roles ?? []
-                            )
-                }
-
-                if (!fullSecurityObject.members)
-                    fullSecurityObject.members = {names: [], roles: []}
-
-                if (securityConfigurations._default.members) {
-                    if (securityConfigurations._default.members.names)
-                        fullSecurityObject.members.names =
-                            securityConfigurations._default.members.names
-                                .concat(fullSecurityObject.members.names ?? [])
-                    if (securityConfigurations._default.members.roles)
-                        fullSecurityObject.members.roles =
-                            securityConfigurations._default.members.roles
-                                .concat(fullSecurityObject.members.roles ?? [])
-                }
-            }
-
-            void log.info(
-                `Apply security settings for database "${databaseName}":`,
-                represent(fullSecurityObject)
-            )
-
-            try {
-                /*
-                    NOTE: As a needed side effect:
-                    This clears preexisting document references in
-
-                    "securitySettings[
-                        configuration.couchdb.model.property.name
-                            .validatedDocumentsCache
-                    ]".
-                */
-                const response = await globalContext.fetch(
-                    `${urlPrefix}/${databaseName}/_security`,
-                    {
-                        body: JSON.stringify(fullSecurityObject),
-                        headers: {...headers, ...authorizationHeader},
-                        method: 'PUT'
-                    }
-                )
-
-                if (!response.ok)
-                    throw new Error(response.statusText)
-            } catch (error) {
-                void log.error(
-                    `Security object for database "${databaseName}" couldn't`,
-                    `be applied:`,
-                    represent(error)
-                )
-            }
-        }
-    }
-    // endregion
+    await ensureSecuritySettings({configuration, headers, urlPrefix})
 
     const modelConfiguration = copy(configuration.couchdb.model)
 
