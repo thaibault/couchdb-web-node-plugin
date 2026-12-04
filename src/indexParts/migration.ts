@@ -108,13 +108,17 @@ export const runAutoMigration = async (
                         } catch (error) {
                             if ((
                                 error as {forbidden?: string}
-                            ).forbidden?.startsWith('NoChange:'))
+                            ).forbidden?.startsWith('NoChange:')) {
                                 void log.info(
                                     `Including document "${document[idName]}"`,
                                     'of type',
                                     `"${document[typeName] as string}" hasn't`,
                                     'changed existing document.'
                                 )
+
+                                continue
+                            }
+
                             throw new Error(
                                 `Migrating document ` +
                                 `"${document[idName]}" of type ` +
