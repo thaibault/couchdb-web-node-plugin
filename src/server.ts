@@ -404,8 +404,9 @@ export const initializeExpress = async (
                 specialNames
             )
 
-        const nativeChanges = request.db.changes.bind(request.db)
-        request.db.changes = ((...parameters) => {
+        const database: Connection = request.db
+        const nativeChanges = database.changes.bind(database)
+        const changes = ((...parameters: Array<unknown>) => {
             const result = (
                 nativeChanges as
                     (...parameter: Array<unknown>) =>
@@ -456,8 +457,19 @@ export const initializeExpress = async (
                     )
             return result
         }) as Connection['changes']
+        /*
+            NOTE: The changes route may request changes asynchronously (e.g.
+            a longpoll feed waiting for the next change), so the authorizing
+            wrapper has to stay for the whole request. Since database
+            instances are shared between requests, it is provided via a
+            request specific object delegating everything else to the
+            database.
+        */
+        request.db = Object.create(
+            database,
+            {changes: {configurable: true, value: changes, writable: true}}
+        ) as Connection
         next()
-        request.db.changes = nativeChanges
     }) as SecondParameter<typeof expressPouchDBInstance.get>
     expressPouchDBInstance.get('/:db/_changes', authorizedChanges)
     expressPouchDBInstance.post('/:db/_changes', jsonParser, authorizedChanges)
@@ -549,7 +561,7 @@ export const initializeExpress = async (
             givenRequest: IncomingHTTPMessage,
             response: HTTP1ServerResponse,
             next
-        )=> {
+        ) => {
             const request = givenRequest as (
                 IncomingHTTPMessage &
                 {
@@ -559,7 +571,7 @@ export const initializeExpress = async (
                     params: Mapping
                     query: Mapping
                 }
-                )
+            )
 
             try {
                 const modelRolesMapping =
@@ -619,7 +631,7 @@ export const initializeExpress = async (
         '/:db/:id(*)',
         async (
             givenRequest: IncomingHTTPMessage, response: HTTP1ServerResponse
-        )=> {
+        ) => {
             const request = givenRequest as (
                 IncomingHTTPMessage &
                 {
@@ -629,25 +641,36 @@ export const initializeExpress = async (
                     params: Mapping
                     query: Mapping
                 }
-                )
+            )
 
             try {
                 const modelRolesMapping =
                     determineModelRolesMapping(configuration.model)
 
-                const document =
+                const document: unknown =
                     await request.db.get(request.params.id, request.query)
 
                 try {
-                    authorize(
-                        document as Document,
-                        null,
-                        request.couchSession.userCtx,
-                        request.couchSecurityObj,
-                        modelRolesMapping,
-                        true,
-                        specialNames
+                    /*
+                        NOTE: Requesting specific revisions (via "open_revs")
+                        results in a list of found ("ok") or missing
+                        revisions.
+                    */
+                    for (const item of Array.isArray(document) ?
+                        (document as Array<{ok?: Document}>)
+                            .filter((item) => item.ok)
+                            .map((item) => item.ok as Document) :
+                        [document as Document]
                     )
+                        authorize(
+                            item,
+                            null,
+                            request.couchSession.userCtx,
+                            request.couchSecurityObj,
+                            modelRolesMapping,
+                            true,
+                            specialNames
+                        )
                 } catch (error) {
                     sendError(response, error, 403)
                     return

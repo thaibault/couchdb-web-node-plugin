@@ -322,6 +322,53 @@ describe('crud', (): void => {
         /// endregion
         // endregion
     })
+    test('read authorization edge cases', async (): Promise<void> => {
+        const {id: sensibelID} = await client.post(
+            {[typeName]: 'SensibelTestModel', writableProperty: 'test'}
+        )
+        /**
+         * Requests given path relative to the database url as test user.
+         * @param path - Path to request.
+         * @returns Parsed json response.
+         */
+        const request = async (path: string): Promise<unknown> =>
+            (await (
+                client as unknown as {
+                    fetch: (path: string) => Promise<Response>
+                }
+            ).fetch(path)).json()
+
+        // region longpoll changes waiting for the next change
+        const nextChange = request(
+            '_changes?feed=longpoll&include_docs=true&since=now'
+        )
+        // NOTE: Give the request time to start waiting.
+        await timeout(500)
+        const {id: newSensibelID} = await client.post(
+            {[typeName]: 'SensibelTestModel', writableProperty: 'test'}
+        )
+
+        const {results} =
+            await nextChange as {results: Array<Mapping<unknown>>}
+        expect(results).toHaveLength(1)
+        expect(results[0]).toHaveProperty('id', newSensibelID)
+        expect(results[0]).not.toHaveProperty('doc')
+        expect(results[0]).toHaveProperty('error.error', 'unauthorized')
+        // endregion
+        // region document revisions
+        // NOTE: "open_revs" results in a list of documents.
+        // eslint-disable-next-line camelcase
+        await expect(client.get(sensibelID, {open_revs: 'all'}))
+            .rejects.toHaveProperty('error', 'unauthorized')
+
+        const {id} =
+            await client.post({[typeName]: 'TestModel', writableProperty: 'a'})
+        // eslint-disable-next-line camelcase
+        expect(await client.get(id, {open_revs: 'all'})).toStrictEqual([
+            {ok: expect.objectContaining({[idName]: id})}
+        ])
+        // endregion
+    })
     test(
         'referential integrity due to initialization',
         async (): Promise<void> => {
