@@ -570,6 +570,46 @@ describe('databaseHelper', () => {
                     [attachmentName]: {a: {writable: false}}, b: {}
                 }}},
                 'Readonly'
+            ],
+            /*
+                Incrementally updated attachments are validated together with
+                the not removed ones of previous versions.
+            */
+            [
+                [
+                    {[typeName]: 'Test', [attachmentName]: {
+                        // eslint-disable-next-line camelcase
+                        'b.txt': {content_type: 'text/plain', data: 'Yg=='}
+                    }},
+                    {[typeName]: 'Test', [attachmentName]: {
+                        // eslint-disable-next-line camelcase
+                        'a.txt': {content_type: 'text/plain', data: 'YQ=='}
+                    }}
+                ],
+                {entities: {Test: {[attachmentName]: {files: {
+                    fileName: {pattern: '.+'},
+                    maximumNumber: 1,
+                    updateStrategy: 'incremental'
+                }}}}},
+                'AttachmentMaximum'
+            ],
+            [
+                [
+                    {[typeName]: 'Test', [attachmentName]: {
+                        // eslint-disable-next-line camelcase
+                        'b.txt': {content_type: 'text/plain', data: 'Yg=='}
+                    }},
+                    {[typeName]: 'Test', [attachmentName]: {
+                        // eslint-disable-next-line camelcase
+                        'a.txt': {content_type: 'text/plain', data: 'YQ=='}
+                    }}
+                ],
+                {entities: {Test: {[attachmentName]: {files: {
+                    fileName: {pattern: '.+'},
+                    maximumAggregatedSize: 1,
+                    updateStrategy: 'incremental'
+                }}}}},
+                'AttachmentAggregatedMaximumSize'
             ]
         ] as Array<ForbiddenTest>)(
             '%#. forbidden attachment validateDocumentUpdate ' +

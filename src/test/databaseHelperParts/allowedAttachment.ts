@@ -922,6 +922,71 @@ describe('databaseHelper', () => {
                     replace: {[typeName]: 'Test', c: 'new'}
                 }
             ],
+            // Attachments with the same name are seen as one.
+            [
+                [
+                    {[typeName]: 'Test', [attachmentName]: {
+                        // eslint-disable-next-line camelcase
+                        'a.txt': {content_type: 'text/plain', data: 'Yg=='}
+                    }},
+                    {[typeName]: 'Test', [attachmentName]: {
+                        // eslint-disable-next-line camelcase
+                        'a.txt': {content_type: 'text/plain', data: 'YQ=='}
+                    }}
+                ],
+                {entities: {Test: {[attachmentName]: {files: {
+                    fileName: {pattern: '.+'},
+                    maximumNumber: 1,
+                    updateStrategy: 'incremental'
+                }}}}},
+                {
+                    fillUp: {[typeName]: 'Test', [attachmentName]: {
+                        // eslint-disable-next-line camelcase
+                        'a.txt': {content_type: 'text/plain', data: 'Yg=='}
+                    }},
+                    incremental: {[attachmentName]: {
+                        // eslint-disable-next-line camelcase
+                        'a.txt': {content_type: 'text/plain', data: 'Yg=='}
+                    }},
+                    replace: {[typeName]: 'Test', [attachmentName]: {
+                        // eslint-disable-next-line camelcase
+                        'a.txt': {content_type: 'text/plain', data: 'Yg=='}
+                    }}
+                }
+            ],
+            // Removed attachments of previous versions are not counted.
+            [
+                [
+                    {[typeName]: 'Test', [attachmentName]: {
+                        'a.txt': null,
+                        // eslint-disable-next-line camelcase
+                        'b.txt': {content_type: 'text/plain', data: 'Yg=='}
+                    }},
+                    {[typeName]: 'Test', [attachmentName]: {
+                        // eslint-disable-next-line camelcase
+                        'a.txt': {content_type: 'text/plain', data: 'YQ=='}
+                    }}
+                ],
+                {entities: {Test: {[attachmentName]: {files: {
+                    fileName: {pattern: '.+'},
+                    maximumNumber: 1,
+                    updateStrategy: 'incremental'
+                }}}}},
+                {
+                    fillUp: {[typeName]: 'Test', [attachmentName]: {
+                        // eslint-disable-next-line camelcase
+                        'b.txt': {content_type: 'text/plain', data: 'Yg=='}
+                    }},
+                    incremental: {[attachmentName]: {
+                        // eslint-disable-next-line camelcase
+                        'b.txt': {content_type: 'text/plain', data: 'Yg=='}
+                    }},
+                    replace: {[typeName]: 'Test', [attachmentName]: {
+                        // eslint-disable-next-line camelcase
+                        'b.txt': {content_type: 'text/plain', data: 'Yg=='}
+                    }}
+                }
+            ],
             // Unchanged attachments satisfy access constraints.
             [
                 [

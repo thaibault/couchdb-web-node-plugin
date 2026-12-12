@@ -107,6 +107,17 @@ export const checkAttachments = <
             )
 
         // region migrate old attachments
+        // NOTE: Explicitly removed attachments are not stored anymore.
+        const removedFileNames = new Set<string>()
+        for (const [fileName, newAttachment] of Object.entries(
+            newAttachments
+        ))
+            if (
+                newAttachment === null ||
+                (newAttachment as unknown as FullAttachment).data === null
+            )
+                removedFileNames.add(fileName)
+
         let oldAttachments: Attachments | null = null
         if (
             localOldDocument &&
@@ -198,12 +209,31 @@ export const checkAttachments = <
         // endregion
         if (Object.keys(newAttachments).length === 0)
             delete localNewDocument[specialNames.attachment]
+        /*
+            NOTE: Incrementally updated attachments are validated together
+            with all attachments of previous versions which are not removed.
+            Attachments with the same name are seen as one (the newest).
+        */
+        const attachments: Attachments = {...newAttachments}
+        if (oldAttachments !== null && typeof oldAttachments === 'object')
+            for (const [fileName, oldAttachment] of Object.entries(
+                oldAttachments
+            ))
+                if (
+                    oldAttachment &&
+                    !Object.prototype.hasOwnProperty.call(
+                        attachments, fileName
+                    ) &&
+                    !removedFileNames.has(fileName) &&
+                    determineFileUpdateStrategy(fileName) === 'incremental'
+                )
+                    attachments[fileName] = oldAttachment
 
         const attachmentToTypeMapping: Mapping<Array<string>> = {}
         for (const type of Object.keys(attachmentModel))
             attachmentToTypeMapping[type] = []
 
-        for (const name of Object.keys(newAttachments)) {
+        for (const name of Object.keys(attachments)) {
             let matched = false
 
             for (const [type, specification] of Object.entries(
@@ -302,7 +332,7 @@ export const checkAttachments = <
                                 `"${type}"${pathDescription}.`
                             )
 
-                if (newAttachments[fileName]?.content_type) {
+                if (attachments[fileName]?.content_type) {
                     if (specification.contentTypePattern) {
                         const patterns = (
                             [] as Array<RegExp | string>
@@ -310,7 +340,7 @@ export const checkAttachments = <
                         let matched = false
                         for (const pattern of patterns)
                             if (new RegExp(pattern).test(
-                                newAttachments[fileName].content_type
+                                attachments[fileName].content_type
                             )) {
                                 matched = true
                                 break
@@ -319,7 +349,7 @@ export const checkAttachments = <
                             throwError(
                                 'AttachmentContentType: given ' +
                                 'attachment content type "' +
-                                newAttachments[fileName].content_type +
+                                attachments[fileName].content_type +
                                 `" doesn't satisfy specified regular` +
                                 ' expression pattern ' +
                                 `"${patterns.join('", "')}" from type ` +
@@ -335,12 +365,12 @@ export const checkAttachments = <
                             [] as Array<RegExp | string>
                         ).concat(invertedPatterns))
                             if (new RegExp(pattern).test(
-                                newAttachments[fileName].content_type
+                                attachments[fileName].content_type
                             ))
                                 throwError(
                                     'InvertedAttachmentContentType: ' +
                                     'given attachment content type "' +
-                                    newAttachments[fileName].content_type +
+                                    attachments[fileName].content_type +
                                     '" does satisfy specified regular ' +
                                     'expression pattern ' +
                                     `"${pattern.toString()}" from type ` +
@@ -350,22 +380,22 @@ export const checkAttachments = <
 
                 let length = 0
                 if (
-                    newAttachments[fileName] &&
-                    'length' in newAttachments[fileName]
+                    attachments[fileName] &&
+                    'length' in attachments[fileName]
                 )
                     length = (
-                        newAttachments[fileName] as StubAttachment
+                        attachments[fileName] as StubAttachment
                     ).length
                 else if (
-                    newAttachments[fileName] &&
-                    'data' in newAttachments[fileName]
+                    attachments[fileName] &&
+                    'data' in attachments[fileName]
                 )
                     if (
                         typeof Buffer !== 'undefined' &&
                         'byteLength' in Buffer
                     )
                         length = Buffer.byteLength(
-                            (newAttachments[fileName] as
+                            (attachments[fileName] as
                                 FullAttachment
                             ).data as FirstParameter<
                                 typeof Buffer['byteLength']
@@ -374,7 +404,7 @@ export const checkAttachments = <
                         )
                     else
                         length = ((
-                            newAttachments[fileName] as FullAttachment
+                            attachments[fileName] as FullAttachment
                         ).data as Buffer).length
 
                 if (
