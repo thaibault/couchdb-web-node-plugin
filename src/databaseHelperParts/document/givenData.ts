@@ -21,6 +21,7 @@ import type {
     BaseModel,
     DocumentContent,
     FileDefinition,
+    FullAttachment,
     PartialFullDocument,
     PropertyDefinition,
     UpdateStrategy
@@ -28,7 +29,7 @@ import type {
 
 import type {DocumentContext, PropertyValueOf} from '../context'
 import {throwError} from '../environment'
-import {fileNameMatchesModelType} from '../generic'
+import {fileNameMatchesModelType, isSameAttachment} from '../generic'
 // endregion
 /*
     NOTE: Everything in here ends up in the "databaseHelper.cjs" bundle which
@@ -87,6 +88,50 @@ export const checkGivenData = <
         id: idName, revision: revisionName, type: typeName
     } = specialNames
     const updateStrategy = context.getUpdateStrategy()
+    /**
+     * Checks given attachment's writable and mutable constraints.
+     * @param file - Attachment specification.
+     * @param fileName - Name of the attachment.
+     * @param attachment - Given attachment (null or without data to remove
+     * it).
+     * @param oldAttachment - Stored attachment if existing.
+     */
+    const checkAttachmentWriteableMutableNullable = (
+        file: FileDefinition<AttachmentType, AdditionalDefinition>,
+        fileName: string,
+        attachment: AttachmentType | null,
+        oldAttachment: AttachmentType | null
+    ): void => {
+        const removed = attachment === null ||
+            (attachment as Partial<FullAttachment>).data === null
+        const unchanged = Boolean(
+            oldAttachment &&
+            !removed &&
+            isSameAttachment(attachment, oldAttachment)
+        )
+
+        // NOTE: Removing a not existing attachment changes nothing.
+        if (unchanged || removed && !oldAttachment)
+            return
+
+        if (!file.writable)
+            throwError(
+                `Readonly: Attachment "${fileName}" is not writable` +
+                `${pathDescription}.`
+            )
+
+        if (
+            !file.mutable &&
+            oldAttachment &&
+            (file.updateStrategy || updateStrategy) !== 'migrate'
+        )
+            throwError(
+                `Immutable: Attachment "${fileName}" is not writable` +
+                `${pathDescription}.`
+            )
+
+        // NOTE: Not nullable attachments are checked by "checkPresence".
+    }
 
     let changedPath = givenChangedPath
 
@@ -187,7 +232,20 @@ export const checkGivenData = <
 
             // region check writable/mutable/nullable
             if (specialNames.attachment === name) {
+                /*
+                    NOTE: Attachments are compared by content type and data
+                    (or digest of stored ones) within the attachments
+                    objects. Changed paths are determined by
+                    "checkAttachments".
+                */
                 const attachments = newValue as Attachments
+                const oldAttachments = (
+                    localOldDocument &&
+                    localOldDocument[name] !== null &&
+                    typeof localOldDocument[name] === 'object'
+                ) ?
+                    localOldDocument[name] as Attachments :
+                    null
 
                 for (const fileName in attachments)
                     if (Object.prototype.hasOwnProperty.call(
@@ -203,18 +261,17 @@ export const checkGivenData = <
                             if (fileNameMatchesModelType(
                                 type, fileName, file
                             )) {
-                                const result =
-                                    checkPropertyWriteableMutableNullable<
-                                        AttachmentType | null
-                                    >(
-                                        file,
-                                        localNewDocument,
-                                        localOldDocument,
-                                        fileName,
-                                        pathDescription
-                                    )
-                                if (result.changedPath)
-                                    changedPath = result.changedPath
+                                checkAttachmentWriteableMutableNullable(
+                                    file,
+                                    fileName,
+                                    attachments[fileName],
+                                    oldAttachments &&
+                                    Object.prototype.hasOwnProperty.call(
+                                        oldAttachments, fileName
+                                    ) ?
+                                        oldAttachments[fileName] :
+                                        null
+                                )
 
                                 break
                             }

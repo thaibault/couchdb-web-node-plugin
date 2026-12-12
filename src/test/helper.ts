@@ -501,8 +501,36 @@ describe('helper', (): void => {
                 }}
             }])
 
-            await connection.removeAttachment('a', 'file.txt', '2-a')
+            // NOTE: Base64 encoded data without revision is no revision.
+            await connection.putAttachment(
+                'a', 'file.txt', 'ZGF0YQ==', 'text/plain'
+            )
             expect(nativeCalls[2].data).toStrictEqual([{
+                [idName]: 'a',
+                [revisionName]: '0-latest',
+                [attachmentName]: {'file.txt': {
+                    // eslint-disable-next-line camelcase
+                    content_type: 'text/plain', data: 'ZGF0YQ=='
+                }}
+            }])
+
+            // NOTE: A given type is used for untyped blobs.
+            const untypedBlob = new Blob(['data'])
+            await connection.putAttachment(
+                'a', 'file.csv', untypedBlob as unknown as string, 'text/csv'
+            )
+            expect(nativeCalls[3].data).toStrictEqual([{
+                [idName]: 'a',
+                [revisionName]: '0-latest',
+                [attachmentName]: {'file.csv': {
+                    // eslint-disable-next-line camelcase
+                    content_type: 'text/csv', data: untypedBlob
+                }}
+            }])
+
+            nativeCalls.length = 0
+            await connection.removeAttachment('a', 'file.txt', '2-a')
+            expect(nativeCalls[0].data).toStrictEqual([{
                 [idName]: 'a',
                 [revisionName]: '2-a',
                 [attachmentName]: {'file.txt': {

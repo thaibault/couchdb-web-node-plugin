@@ -50,6 +50,30 @@ export const determineTrimmedString = (value?: null | string): string => {
     return ''
 }
 /**
+ * Checks whether given attachment has the same content as given stored one:
+ * Same content type and same data or same digest. An attachment without data
+ * and digest refers to the stored attachment.
+ * @param attachment - Given attachment.
+ * @param oldAttachment - Stored attachment.
+ * @returns A boolean indicating whether both attachments are the same.
+ */
+export const isSameAttachment = (
+    attachment: Attachment, oldAttachment: Attachment
+): boolean => {
+    const data = (attachment as Partial<FullAttachment>).data
+    const digest = (attachment as Partial<StubAttachment>).digest
+
+    return attachment.content_type === oldAttachment.content_type &&
+        (
+            data !== undefined &&
+            data === (oldAttachment as Partial<FullAttachment>).data ||
+            digest !== undefined &&
+            digest === (oldAttachment as Partial<StubAttachment>).digest ||
+            // NOTE: Without data it can only refer to the stored one.
+            data === undefined && digest === undefined
+        )
+}
+/**
  * Checks whether given file name matches given file type's specified name
  * or name pattern (or the type name if no file name is specified).
  * @param typeName - Name of the file type.

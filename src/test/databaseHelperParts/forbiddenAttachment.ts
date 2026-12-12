@@ -540,6 +540,36 @@ describe('databaseHelper', () => {
                     }
                 },
                 'InvertedAttachmentContentType'
+            ],
+            // Attachment access constraints apply to the attachment itself.
+            [
+                [
+                    {[typeName]: 'Test', [attachmentName]: {
+                        // eslint-disable-next-line camelcase
+                        a: {content_type: 'text/plain', data: 'Yg=='}
+                    }},
+                    {[typeName]: 'Test', [attachmentName]: {
+                        // eslint-disable-next-line camelcase
+                        a: {content_type: 'text/plain', data: 'YQ=='}
+                    }}
+                ],
+                {entities: {Test: {[attachmentName]: {
+                    a: {mutable: false}
+                }}}},
+                'Immutable'
+            ],
+            [
+                [
+                    {[typeName]: 'Test', [attachmentName]: {
+                        // eslint-disable-next-line camelcase
+                        a: {content_type: 'text/plain', data: 'YQ=='}
+                    }},
+                    {[typeName]: 'Test', b: 'old'}
+                ],
+                {entities: {Test: {
+                    [attachmentName]: {a: {writable: false}}, b: {}
+                }}},
+                'Readonly'
             ]
         ] as Array<ForbiddenTest>)(
             '%#. forbidden attachment validateDocumentUpdate ' +

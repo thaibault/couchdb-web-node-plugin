@@ -921,6 +921,60 @@ describe('databaseHelper', () => {
                     incremental: {c: 'new'},
                     replace: {[typeName]: 'Test', c: 'new'}
                 }
+            ],
+            // Unchanged attachments satisfy access constraints.
+            [
+                [
+                    {
+                        [typeName]: 'Test',
+                        [attachmentName]: {
+                            /* eslint-disable camelcase */
+                            a: {content_type: 'text/plain', data: 'YQ=='},
+                            b: {content_type: 'text/plain', data: 'Yg=='}
+                            /* eslint-enable camelcase */
+                        },
+                        c: 'new'
+                    },
+                    {
+                        [typeName]: 'Test',
+                        [attachmentName]: {
+                            /* eslint-disable camelcase */
+                            a: {content_type: 'text/plain', data: 'YQ=='},
+                            b: {content_type: 'text/plain', data: 'Yg=='}
+                            /* eslint-enable camelcase */
+                        },
+                        c: 'old'
+                    }
+                ],
+                {entities: {Test: {
+                    [attachmentName]: {
+                        a: {mutable: false}, b: {writable: false}
+                    },
+                    c: {}
+                }}},
+                {
+                    fillUp: {
+                        [typeName]: 'Test',
+                        [attachmentName]: {
+                            /* eslint-disable camelcase */
+                            a: {content_type: 'text/plain', data: 'YQ=='},
+                            b: {content_type: 'text/plain', data: 'Yg=='}
+                            /* eslint-enable camelcase */
+                        },
+                        c: 'new'
+                    },
+                    incremental: {c: 'new'},
+                    replace: {
+                        [typeName]: 'Test',
+                        [attachmentName]: {
+                            /* eslint-disable camelcase */
+                            a: {content_type: 'text/plain', data: 'YQ=='},
+                            b: {content_type: 'text/plain', data: 'Yg=='}
+                            /* eslint-enable camelcase */
+                        },
+                        c: 'new'
+                    }
+                }
             ]
         ]))(
             '%#. allowed attachment validateDocumentUpdate ' +

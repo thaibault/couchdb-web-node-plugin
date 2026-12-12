@@ -243,14 +243,21 @@ export const getPouchDBPlugin = (configuration: CoreConfiguration) => {
                 attachmentOrType: AttachmentData | string,
                 type?: string
             ): Promise<DatabaseResponse> => {
+                /*
+                    NOTE: Like PouchDB the signature is determined by the
+                    number of arguments since a revision and base64 encoded
+                    data are both strings: "(id, name, revision, attachment,
+                    type)" or "(id, name, attachment, type)".
+                */
                 let attachment: AttachmentData
                 let revision: string
-                if (typeof revisionOrAttachment === 'string') {
-                    attachment = attachmentOrType
-                    revision = revisionOrAttachment
-                } else {
+                if (type === undefined) {
                     attachment = revisionOrAttachment
                     revision = '0-latest'
+                    type = attachmentOrType as string | undefined
+                } else {
+                    attachment = attachmentOrType
+                    revision = revisionOrAttachment as string
                 }
 
                 return this.put({
@@ -264,8 +271,8 @@ export const getPouchDBPlugin = (configuration: CoreConfiguration) => {
                             */
                             // eslint-disable-next-line camelcase
                             content_type:
-                                (attachment as Partial<Blob>).type ??
-                                type ??
+                                type ||
+                                (attachment as Partial<Blob>).type ||
                                 'application/octet-stream',
                             data: attachment
                         }

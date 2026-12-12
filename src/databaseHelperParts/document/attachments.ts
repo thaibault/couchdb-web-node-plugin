@@ -26,7 +26,7 @@ import type {
 
 import type {DocumentContext} from '../context'
 import {throwError} from '../environment'
-import {fileNameMatchesModelType} from '../generic'
+import {fileNameMatchesModelType, isSameAttachment} from '../generic'
 // endregion
 /*
     NOTE: Everything in here ends up in the "databaseHelper.cjs" bundle which
@@ -135,20 +135,7 @@ export const checkAttachments = <
                             newAttachment === null ||
                             (newAttachment as FullAttachment).data ===
                                 null ||
-                            newAttachment.content_type ===
-                                oldAttachment.content_type &&
-                            (
-                                (
-                                    newAttachment as FullAttachment
-                                ).data === (
-                                    oldAttachment as FullAttachment
-                                ).data ||
-                                (
-                                    newAttachment as StubAttachment
-                                ).digest === (
-                                    oldAttachment as StubAttachment
-                                ).digest
-                            )
+                            isSameAttachment(newAttachment, oldAttachment)
                         ) {
                             if (
                                 newAttachment === null ||
@@ -197,20 +184,11 @@ export const checkAttachments = <
             )
                 delete newAttachments[fileName]
             else if (!(
-                oldAttachments &&
+                oldAttachments?.[fileName] &&
                 Object.prototype.hasOwnProperty.call(
                     oldAttachments, fileName
                 ) &&
-                newAttachment.content_type ===
-                oldAttachments[fileName]?.content_type &&
-                (
-                    (newAttachment as FullAttachment).data === (
-                        oldAttachments[fileName] as FullAttachment
-                    ).data ||
-                    (newAttachment as StubAttachment).digest === (
-                        oldAttachments[fileName] as StubAttachment
-                    ).digest
-                )
+                isSameAttachment(newAttachment, oldAttachments[fileName])
             ))
                 changedPath = parentNames.concat(
                     specialNames.attachment,
