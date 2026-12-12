@@ -52,6 +52,7 @@ import {
     getPouchDBPlugin,
     initializeConnection,
     log,
+    MAXIMUM_NUMBER_OF_CONFLICT_RETRIES,
     removeDeprecatedIndexes,
     TOGGLE_LATEST_REVISION_DETERMINING,
     waitWithTimeout,
@@ -412,6 +413,30 @@ describe('helper', (): void => {
                 [{[idName]: 'a', [revisionName]: '0-latest'}]
             )
         })
+        test('bulkDocs limits retries of ongoing conflicts', async (
+        ): Promise<void> => {
+            const conflict = {name: 'conflict', status: 409}
+            const {connection, nativeCalls} = createConnection(
+                Array.from(
+                    {length: MAXIMUM_NUMBER_OF_CONFLICT_RETRIES + 5},
+                    () => [conflict]
+                )
+            )
+            const document = {[idName]: 'a', [revisionName]: '0-latest'}
+
+            await expect(connection.bulkDocs([document]))
+                .resolves.toStrictEqual([conflict])
+            expect(nativeCalls)
+                .toHaveLength(MAXIMUM_NUMBER_OF_CONFLICT_RETRIES + 1)
+
+            // NOTE: The retry counter starts again with the next call.
+            nativeCalls.length = 0
+            await expect(connection.bulkDocs([document]))
+                .resolves.toStrictEqual([
+                    {id: 'a', ok: true, rev: '1-generated'}
+                ])
+            expect(nativeCalls).toHaveLength(5)
+        })
         test('bulkDocs ignores "NoChange" errors', async (
         ): Promise<void> => {
             const noChange = {
@@ -627,7 +652,8 @@ describe('helper', (): void => {
         test('gives up after configured number of retries', async (
         ): Promise<void> => {
             replies = [[503], [503], [503]]
-            await expect(getFetch({numberOfRetries: 2})(url)).rejects
+            // NOTE: The last response is handled by the client.
+            await expect(getFetch({numberOfRetries: 2})(url)).resolves
                 .toHaveProperty('status', 503)
             expect(numberOfRequests).toStrictEqual(3)
         })

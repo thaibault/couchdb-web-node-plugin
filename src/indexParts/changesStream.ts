@@ -102,18 +102,49 @@ export const createChangesErrorHandler = (
             errorState.numberOfErrorsThrough >
             configuration.changesStreamReinitializer.retries
         ) {
-            void log.warn(
-                'Observing changes feed throws an error for',
-                `${String(errorState.numberOfErrorsThrough)} times through:`,
-                `${represent(error)} Restarting database server and`,
-                'reinitialize changes stream...'
-            )
-
             errorState.numberOfErrorsThrough = 0
-            // NOTE: All streams have to be re-created after a restart.
-            cancelChangesStreams(couchdb)
+            /*
+                NOTE: A remote database server (without local runner) can not
+                be restarted, so we only keep on re-initializing with the
+                maximum waiting time.
+            */
+            if (typeof couchdb.server.restart === 'function') {
+                void log.warn(
+                    'Observing changes feed throws an error for',
+                    String(configuration.changesStreamReinitializer.retries),
+                    `times through: ${represent(error)} Restarting`,
+                    'database server and reinitialize changes stream...'
+                )
 
-            await couchdb.server.restart(state)
+                // NOTE: All streams have to be re-created after a restart.
+                cancelChangesStreams(couchdb)
+
+                try {
+                    await couchdb.server.restart(state)
+                } catch (error) {
+                    void log.error(
+                        'Restarting database server failed:',
+                        `${represent(error)}. Reinitializing changes stream`,
+                        'anyway...'
+                    )
+                }
+            } else {
+                const waitingTimeInSeconds = configuration
+                    .changesStreamReinitializer
+                    .maximumRetryWaitingTimeInSeconds
+
+                void log.warn(
+                    'Observing changes feed throws an error for',
+                    String(configuration.changesStreamReinitializer.retries),
+                    `times through: ${represent(error)} No local database`,
+                    'server to restart. Reinitializing changes stream in',
+                    `${String(waitingTimeInSeconds)} seconds...`
+                )
+
+                cancelChangesStreams(couchdb)
+
+                await timeout(1000 * waitingTimeInSeconds)
+            }
         } else {
             const waitingTimeInSeconds =
                 Math.min(

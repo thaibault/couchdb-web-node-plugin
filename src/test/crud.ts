@@ -233,6 +233,14 @@ describe('crud', (): void => {
         // eslint-disable-next-line camelcase
         await expect(client.allDocs({include_docs: true}))
             .rejects.toHaveProperty('error', 'unauthorized')
+
+        // NOTE: Missing documents requested by key are no authorization issue.
+        const {rows: missingRows} = await client.allDocs(
+            // eslint-disable-next-line camelcase
+            {include_docs: true, keys: ['not-existing']}
+        )
+        expect(missingRows).toHaveLength(1)
+        expect(missingRows[0]).toHaveProperty('error', 'not_found')
         /// endregion
         /// region changes
         const {results: validResults} = await client.changes({since: 0})
@@ -390,6 +398,7 @@ describe('crud', (): void => {
             // Create a references from "TestModel" to "Test2Model".
             const {id: test2ID} = await client.post({[typeName]: 'Test2Model'})
             const {id: test2ID2} = await client.post({[typeName]: 'Test2Model'})
+            const {id: test2ID3} = await client.post({[typeName]: 'Test2Model'})
             const {id: testID, rev: testRevision} = await client.post(
                 {[typeName]: 'TestModel', test2Reference: test2ID}
             )
@@ -408,7 +417,7 @@ describe('crud', (): void => {
             await client.put({
                 [idName]: testID,
                 [revisionName]: testRevision,
-                sub: {test2References: [test2ID, test2ID2]}
+                sub: {test2References: [test2ID, test2ID2, test2ID3]}
             })
             await state.services.couchdb.removeDanglingForeignKeys?.()
 
@@ -432,10 +441,18 @@ describe('crud', (): void => {
                         propertySelector: ['sub', 'test2References'],
                         id: testID
                     }
+                ],
+                [test2ID3]: [
+                    {
+                        propertySelector: ['sub', 'test2References'],
+                        id: testID
+                    }
                 ]
             })
 
+            // NOTE: Several dangling references in one list are all removed.
             await client.remove(test2ID2)
+            await client.remove(test2ID3)
             await state.services.couchdb.removeDanglingForeignKeys?.()
 
             /*
@@ -443,6 +460,7 @@ describe('crud', (): void => {
                 as well.
             */
             expect(foreignKeys.runtime).not.toHaveProperty(test2ID2)
+            expect(foreignKeys.runtime).not.toHaveProperty(test2ID3)
 
             const updatedTestDocument = (await client.find({
                 selector: {[idName]: testID},

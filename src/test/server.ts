@@ -18,6 +18,7 @@ import type {
     Configuration, CouchDB, InPlaceRunner, LocalDatabaseConfiguration, State
 } from '../type'
 import type {Express} from 'express-serve-static-core'
+import {createServer} from 'net'
 
 import {copy, NOOP} from 'clientnode'
 import {
@@ -104,6 +105,20 @@ describe('server', (): void => {
 
         await expect(stop({couchdb: service}, configuration, true))
             .resolves.toBeUndefined()
+
+        // NOTE: An occupied port lets the start fail instead of hanging.
+        const blocker = createServer()
+        await new Promise<void>((resolve) => {
+            blocker.listen(config.runner.port, resolve)
+        })
+        try {
+            await expect(start(state, expressUtilities))
+                .rejects.toHaveProperty('code', 'EADDRINUSE')
+        } finally {
+            await new Promise((resolve) => {
+                blocker.close(resolve)
+            })
+        }
     })
     /* eslint-disable camelcase -- CouchDB "_users" document fields. */
     testEachResolvedPromiseAgainstSameExpectation<typeof isMatchingPassword>(

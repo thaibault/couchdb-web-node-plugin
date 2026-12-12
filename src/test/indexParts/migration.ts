@@ -235,9 +235,9 @@ describe('indexParts/migration', (): void => {
 
         await migrate()
 
-        // NOTE: Not migratable documents are reported but replaced anyway.
+        // NOTE: Not migratable documents are reported and left untouched.
         expect(warn).toHaveBeenCalledTimes(1)
-        expect(put).toHaveBeenCalledTimes(1)
+        expect(put).not.toHaveBeenCalled()
 
         validateDocument.mockImplementation(() => new Error('broken'))
         await expect(migrate()).rejects.toThrow('broken')

@@ -16,7 +16,12 @@
 // region imports
 import type {Mapping} from 'clientnode'
 
-import type {ChangesResponseChange, Model, StaticForeignKeys} from '../type'
+import type {
+    ChangesResponseChange,
+    CouchDB,
+    Model,
+    StaticForeignKeys
+} from '../type'
 
 import {
     evaluateSelector, evaluateSelectorUntilLastObject, isObject, represent
@@ -94,6 +99,16 @@ export const addDanglingForeignKeysRemoval = (
         couchdb.foreignKeys.runtime = {}
 
         /**
+         * Checks whether a document with given id exists.
+         * @param id - Document id to check.
+         * @returns A promise resolving to a boolean.
+         */
+        const documentExists = async (id: string): Promise<boolean> =>
+            (await couchdb.connection.find(
+                {fields: [idName], selector: {[idName as string]: id}}
+            )).docs.length > 0
+
+        /**
          * Registers a runtime reference from given document to given target
          * document.
          * @param id - Id of the document holding the reference.
@@ -132,57 +147,83 @@ export const addDanglingForeignKeysRemoval = (
             }
             for (const document of (
                 await couchdb.connection.find(query)
-            ).docs as Array<Mapping<Array<string> | string>>)
+            ).docs as Array<Mapping<unknown>>) {
+                const id = document[idName] as string
+                // Maps property selectors to their dangling references.
+                const danglingReferences = new Map<string, Set<string>>()
+
                 for (const selector of selectors) {
-                    const [object, lastKey] =
-                        evaluateSelectorUntilLastObject<Mapping<unknown>>(
-                            selector, document
-                        )
-                    const key = lastKey as unknown as string
-                    const value = object[key] as string
+                    const value: unknown = evaluateSelector(selector, document)
 
                     if (!value)
                         continue
 
-                    if (Array.isArray(value))
-                        for (const id of value as Array<string>)
-                            if ((await couchdb.connection.find(
-                                {selector: {[idName as string]: id}}
-                            )).docs.length === 0) {
-                                void log.info(
-                                    'Found dangling document reference',
-                                    `(${id}) in document`,
-                                    `${represent(document)} of type`,
-                                    `"${modelName}" in array of property`,
-                                    `"${selector}". Removing the reference.`
-                                )
+                    for (const targetID of (
+                        Array.isArray(value) ? value : [value]
+                    ) as Array<string>)
+                        if (await documentExists(targetID))
+                            addReference(targetID, selector, id)
+                        else {
+                            void log.info(
+                                'Found dangling document reference',
+                                `(${targetID}) in document`,
+                                `${represent(document)} of type`,
+                                `"${modelName}" in property "${selector}".`,
+                                'Removing the reference.'
+                            )
 
-                                object[key] = value
-                                    .filter((givenID) => givenID !== id)
-                                await couchdb.connection.put(document)
-                            } else
-                                addReference(
-                                    id, selector, document[idName] as string
-                                )
-                    else if ((await couchdb.connection.find(
-                        {selector: {[idName as string]: value}}
-                    )).docs.length === 0) {
-                        void log.info(
-                            'Found dangling document reference',
-                            `(${value}) in document`,
-                            `${represent(document)} of type`,
-                            `"${modelName}" in property "${selector}".`,
-                            'Removing the reference.'
-                        )
-
-                        object[key] = null
-                        await couchdb.connection.put(document)
-                    } else
-                        addReference(
-                            value, selector, document[idName] as string
-                        )
+                            if (!danglingReferences.has(selector))
+                                danglingReferences.set(selector, new Set())
+                            ;(danglingReferences.get(selector) as Set<string>)
+                                .add(targetID)
+                        }
                 }
+
+                if (danglingReferences.size > 0)
+                    await removeReferences(couchdb, id, danglingReferences)
+            }
         }
+    }
+}
+/**
+ * Removes given references from the stored (complete) version of given
+ * document. Lists of references are filtered, single references are set to
+ * "null". Failures are logged since dangling references are not critical.
+ * @param couchdb - Database service to use.
+ * @param id - Id of the document holding the references.
+ * @param references - Mapping from dot separated property paths to the
+ * referenced ids to remove.
+ */
+export const removeReferences = async (
+    couchdb: Pick<CouchDB, 'connection'>,
+    id: string,
+    references: Map<string, Set<string>>
+): Promise<void> => {
+    try {
+        const document =
+            await couchdb.connection.get(id) as unknown as Mapping<unknown>
+
+        for (const [selector, ids] of references) {
+            const [object, lastKey] =
+                evaluateSelectorUntilLastObject<Mapping<unknown>>(
+                    selector, document
+                )
+            const key = lastKey as unknown as string
+            const value = object[key]
+
+            if (Array.isArray(value))
+                object[key] =
+                    value.filter((givenID) => !ids.has(givenID as string))
+            else if (ids.has(value as string))
+                object[key] = null
+        }
+
+        await couchdb.connection.put(document)
+    } catch (error) {
+        void log.warn(
+            `Could not remove dangling foreign keys of document "${id}":`,
+            error
+        )
     }
 }
 /**
@@ -368,10 +409,10 @@ export const attachForeignKeysUpdater = (
 export const attachDanglingForeignKeysRemover = (
     context: Pick<
         PostLoadServiceContext,
-        'couchdb' | 'resetNumberOfErrors' | 'specialNames'
+        'couchdb' | 'resetNumberOfErrors'
     >
 ): void => {
-    const {couchdb, resetNumberOfErrors, specialNames} = context
+    const {couchdb, resetNumberOfErrors} = context
 
     void couchdb.removeDanglingForeignKeysChangesStream?.on(
         'change',
@@ -384,54 +425,30 @@ export const attachDanglingForeignKeysRemover = (
                     couchdb.foreignKeys.runtime, change.id
                 )
             ) {
+                // Groups references by their holding document.
+                const referencesByDocument =
+                    new Map<string, Map<string, Set<string>>>()
                 for (const {propertySelector, id} of
                     couchdb.foreignKeys.runtime[change.id]
                 ) {
                     const selector = propertySelector.join('.')
-                    const documents = (await couchdb.connection.find({
-                        selector: {[specialNames.id]: id},
-                        fields: [specialNames.id, selector]
-                    })).docs
-
-                    if (documents.length === 0) {
-                        void log.warn(
-                            `Could not find document with id "${id}"`,
-                            'remembered as foreign key source.'
-                        )
-                        continue
-                    }
-
-                    const document = documents[0]
-
-                    const [object, lastKey] =
-                        evaluateSelectorUntilLastObject(selector, document)
-                    const key = lastKey as unknown as string
-                    const value = object[key]
 
                     void log.info(
                         'Found dangling document reference',
-                        `(${change.id}) in document`,
-                        `${represent(document)} in property`,
+                        `(${change.id}) in document "${id}" in property`,
                         `"${selector}". Removing the reference.`
                     )
 
-                    if (Array.isArray(value))
-                        object[key] = value
-                            .filter((id) => id !== change.id)
-                    else
-                        object[key] = null
-
-                    document[specialNames.revision] = '0-latest'
-                    try {
-                        await couchdb.connection.put(document)
-                    } catch (error) {
-                        void log.warn(
-                            'Could not remove dangling foreign key',
-                            'relation:',
-                            error
-                        )
-                    }
+                    if (!referencesByDocument.has(id))
+                        referencesByDocument.set(id, new Map())
+                    ;(
+                        referencesByDocument.get(id) as
+                            Map<string, Set<string>>
+                    ).set(selector, new Set([change.id]))
                 }
+
+                for (const [id, references] of referencesByDocument)
+                    await removeReferences(couchdb, id, references)
 
                 delete couchdb.foreignKeys.runtime[change.id]
             }

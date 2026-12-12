@@ -58,7 +58,7 @@ import {
     represent,
     timeout
 } from 'clientnode'
-import {lastValueFrom, map, retry, timer} from 'rxjs'
+import {catchError, lastValueFrom, map, of, retry, timer} from 'rxjs'
 import {fromFetch} from 'rxjs/fetch'
 
 import packageConfiguration from '../package.json' with {type: 'json'}
@@ -69,6 +69,11 @@ import packageConfiguration from '../package.json' with {type: 'json'}
 */
 export const TOGGLE_LATEST_REVISION_DETERMINING =
     Symbol('toggleLatestRevisionDetermining')
+/*
+    Maximum number of retries of a document with a latest ("0-latest" or
+    "0-upsert") revision resulting in conflicts (e.g. by concurrent writes).
+*/
+export const MAXIMUM_NUMBER_OF_CONFLICT_RETRIES = 10
 
 export const log = new Logger({name: 'web-node.couchdb'})
 /**
@@ -90,6 +95,9 @@ export const getPouchDBPlugin = (configuration: CoreConfiguration) => {
         if ((this as Partial<Connection>).bulkDocs) {
             const nativeBulkDocs =
                 this.bulkDocs.bind(this)
+            // Counts retries of documents within nested conflict retries.
+            const numberOfConflictRetries =
+                new WeakMap<PartialFullDocument, number>()
 
             this.bulkDocs = async (
                 firstParameter: unknown,
@@ -155,8 +163,22 @@ export const getPouchDBPlugin = (configuration: CoreConfiguration) => {
                                 data[index][revisionName] as string
                             )
                         ) {
-                            conflicts.push(data[index])
-                            conflictingIndexes.push(index)
+                            const numberOfRetries =
+                                numberOfConflictRetries.get(data[index]) ?? 0
+                            /*
+                                NOTE: Ongoing conflicts are reported instead of
+                                retrying endlessly.
+                            */
+                            if (
+                                numberOfRetries <
+                                MAXIMUM_NUMBER_OF_CONFLICT_RETRIES
+                            ) {
+                                numberOfConflictRetries.set(
+                                    data[index], numberOfRetries + 1
+                                )
+                                conflicts.push(data[index])
+                                conflictingIndexes.push(index)
+                            }
                         } else if (
                             idName in data[index] &&
                             configuration.ignoreNoChangeError &&
@@ -203,6 +225,9 @@ export const getPouchDBPlugin = (configuration: CoreConfiguration) => {
                     for (const retriedResult of retriedResults)
                         results[conflictingIndexes.shift() as number] =
                             retriedResult
+
+                    for (const document of conflicts)
+                        numberOfConflictRetries.delete(document)
                 }
 
                 return results
@@ -487,6 +512,20 @@ export const getConnectorOptions = (
                             1000
                         )
                     }
+                }),
+                /*
+                    NOTE: After all retries the last response is given to the
+                    client to handle it like any other unsuccessful response.
+                */
+                catchError((error: unknown) => {
+                    if (
+                        typeof (error as Partial<Response>).status ===
+                            'number' &&
+                        (error as Partial<Response>).headers
+                    )
+                        return of(error as Response)
+
+                    throw error
                 })
             )
 

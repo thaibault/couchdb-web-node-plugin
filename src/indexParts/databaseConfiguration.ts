@@ -52,6 +52,10 @@ export const applyDatabaseConfiguration = async (
             )) {
                 const fullPath =
                     `/${prefix}${prefix.trim() ? '/' : ''}${subPath}`
+                // NOTE: CouchDB configuration values are strings.
+                const desiredValue = typeof value === 'string' ?
+                    value :
+                    JSON.stringify(value)
                 const url = `${urlPrefix}${fullPath}`
 
                 let response: Response | undefined
@@ -70,15 +74,14 @@ export const applyDatabaseConfiguration = async (
                 if (response)
                     if (response.ok) {
                         let changeNeeded = true
-                        if (typeof response.text === 'function')
+                        /*
+                            NOTE: CouchDB stores and responds configuration
+                            values as JSON encoded strings.
+                        */
+                        if (typeof response.json === 'function')
                             try {
-                                changeNeeded = (
-                                    value !== await response[
-                                        typeof value === 'string' ?
-                                            'text' :
-                                            'json'
-                                    ]()
-                                )
+                                changeNeeded = desiredValue !==
+                                    await response.json() as unknown
                             } catch (error) {
                                 void log.warn(
                                     'Error checking current value of',
@@ -93,7 +96,7 @@ export const applyDatabaseConfiguration = async (
                                 await globalContext.fetch(
                                     url,
                                     {
-                                        body: `"${value as string}"`,
+                                        body: JSON.stringify(desiredValue),
                                         headers: authorizationHeader,
                                         method: 'PUT'
                                     }

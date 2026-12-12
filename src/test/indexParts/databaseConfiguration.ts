@@ -80,7 +80,9 @@ describe('indexParts/databaseConfiguration', (): void => {
         })
         const binaryRunner = {configuration: {
             prefixes: ['', 'node/a'],
-            values: {'section/same': 'value', 'section/other': 3}
+            values: {
+                'section/number': 3, 'section/other': 3, 'section/same': 'value'
+            }
         }}
 
         test('skips in-place servers and disabled updates', async (
@@ -97,17 +99,19 @@ describe('indexParts/databaseConfiguration', (): void => {
                 if (options?.method === 'PUT')
                     return Promise.resolve({ok: true})
 
+                // NOTE: CouchDB answers JSON encoded strings.
                 if (url.endsWith('/same'))
                     return Promise.resolve({
-                        json: () => Promise.resolve('value'),
-                        ok: true,
-                        text: () => Promise.resolve('value')
+                        json: () => Promise.resolve('value'), ok: true
+                    })
+
+                if (url.endsWith('/number'))
+                    return Promise.resolve({
+                        json: () => Promise.resolve('3'), ok: true
                     })
 
                 return Promise.resolve({
-                    json: () => Promise.resolve(2),
-                    ok: true,
-                    text: () => Promise.resolve('2')
+                    json: () => Promise.resolve('2'), ok: true
                 })
             })
 
@@ -125,7 +129,7 @@ describe('indexParts/databaseConfiguration', (): void => {
                 }
             ]))
             // NOTE: Each value is checked once per prefix.
-            expect(fetch).toHaveBeenCalledTimes(4 + puts.length)
+            expect(fetch).toHaveBeenCalledTimes(6 + puts.length)
             expect(fetch).toHaveBeenCalledWith(
                 'http://server/section/same', {headers: authorizationHeader}
             )
@@ -143,8 +147,8 @@ describe('indexParts/databaseConfiguration', (): void => {
                     return Promise.reject(new Error('get failed'))
 
                 return Promise.resolve({
-                    ok: true,
-                    text: () => Promise.reject(new Error('text failed'))
+                    json: () => Promise.reject(new Error('json failed')),
+                    ok: true
                 })
             })
 
@@ -160,8 +164,8 @@ describe('indexParts/databaseConfiguration', (): void => {
                 'http://server/section/other',
                 {body: '"3"', headers: authorizationHeader, method: 'PUT'}
             )
-            expect(warn).toHaveBeenCalledTimes(2)
-            expect(error).toHaveBeenCalledTimes(1)
+            expect(warn).toHaveBeenCalledTimes(3)
+            expect(error).toHaveBeenCalledTimes(2)
         })
     })
 

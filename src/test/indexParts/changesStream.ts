@@ -168,6 +168,35 @@ describe('indexParts/changesStream', (): void => {
             restart.mockClear()
             await expectReinitializationAfter(handleError(error), 3)
         })
+        test('reinitializes without local server', async (
+        ): Promise<void> => {
+            delete (couchdb.server as Partial<CouchDB['server']>).restart
+            const {handleError} = create()
+
+            await expectReinitializationAfter(handleError(error), 3)
+            await expectReinitializationAfter(handleError(error), 5)
+            // NOTE: Waits the maximum time instead of restarting.
+            await expectReinitializationAfter(handleError(error), 5)
+
+            for (const stream of streams)
+                expect(stream.cancel).toHaveBeenCalledTimes(1)
+
+            // NOTE: The error counter starts again.
+            await expectReinitializationAfter(handleError(error), 3)
+        })
+        test('reinitializes after failing restart', async (
+        ): Promise<void> => {
+            restart.mockImplementation(() => Promise.reject(new Error('A')))
+            const {handleError} = create()
+
+            await expectReinitializationAfter(handleError(error), 3)
+            await expectReinitializationAfter(handleError(error), 5)
+
+            await handleError(error)
+
+            expect(restart).toHaveBeenCalledTimes(1)
+            expect(initialize).toHaveBeenCalledTimes(3)
+        })
         test('resetNumberOfErrors', async (): Promise<void> => {
             const {handleError, resetNumberOfErrors} = create()
 

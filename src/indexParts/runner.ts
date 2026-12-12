@@ -109,13 +109,17 @@ export const createConnectors = (
     const {configuration, couchdb} = context
 
     if (!Object.prototype.hasOwnProperty.call(couchdb, 'connector')) {
+        /*
+            NOTE: Without any runner (e.g. using a remote database server)
+            there is no runner specific backend configuration.
+        */
+        const runnerConfiguration = (
+            Object.prototype.hasOwnProperty.call(couchdb.server, 'runner') ?
+                couchdb.server.runner.configuration :
+                undefined
+        ) as Partial<BinaryRunner['configuration']> | undefined
         const backendConnectorConfiguration: LocalDatabaseConfiguration = (
-            (couchdb.server.runner.configuration as
-                Partial<BinaryRunner['configuration']>
-            ).values &&
-            (couchdb.server.runner.configuration as
-                BinaryRunner['configuration']
-            ).values['couchdb/database_dir']
+            runnerConfiguration?.values?.['couchdb/database_dir']
         ) ?
             /*
                 NOTE: If we have a database server running outside of this
@@ -130,10 +134,9 @@ export const createConnectors = (
                             eslint-disable
                             @typescript-eslint/no-unnecessary-type-assertion
                         */
-                        (couchdb.server.runner.configuration as
-                            BinaryRunner['configuration']
-                        ).values['couchdb/database_dir'] as
-                            number | string
+                        runnerConfiguration.values[
+                            'couchdb/database_dir'
+                        ] as number | string
                         /*
                             eslint-enable
                             @typescript-eslint/no-unnecessary-type-assertion
@@ -141,8 +144,7 @@ export const createConnectors = (
                     )) +
                     '/'
             } :
-            couchdb.server.runner.configuration as
-                InPlaceRunner['configuration']
+            (runnerConfiguration ?? {}) as InPlaceRunner['configuration']
         couchdb.backendConnector = PouchDB
             .plugin(PouchDBMemoryPlugin)
             .plugin(PouchDBFindPlugin)

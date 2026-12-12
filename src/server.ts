@@ -321,7 +321,14 @@ export const initializeExpress = async (
                 const modelRolesMapping =
                     determineModelRolesMapping(configuration.model)
 
-                for (const row of result.rows)
+                for (const row of result.rows) {
+                    /*
+                        NOTE: Missing or deleted documents (requested by key)
+                        come without document content.
+                    */
+                    if (!row.doc)
+                        continue
+
                     try {
                         authorize(
                             row.doc as unknown as Partial<Document>,
@@ -336,6 +343,7 @@ export const initializeExpress = async (
                         sendError(response, error, 403)
                         return
                     }
+                }
                 // endregion
                 sendJSON(response, 200, result)
             } catch (error) {
@@ -768,15 +776,29 @@ export const start = async (
             server.expressPouchDBInstance = expressPouchDBInstance
         }
 
-        await new Promise((resolve) => {
+        await new Promise<void>((resolve, reject) => {
+            let listening = false
             server.process = server.expressInstance?.listen(
-                configuration.couchdb.runner.port, resolve
+                configuration.couchdb.runner.port,
+                // NOTE: Express also calls back with listening errors.
+                (error?: Error) => {
+                    if (error)
+                        reject(error)
+                    else {
+                        listening = true
+                        resolve()
+                    }
+                }
             )
             server.process?.on('close', () => {
                 server.resolve.call(this)
             })
             server.process?.on('error', (error: Error) => {
-                server.reject.call(this, error)
+                // NOTE: Errors during listening (e.g. port in use) fail start.
+                if (listening)
+                    server.reject.call(this, error)
+                else
+                    reject(error)
             })
         })
     } else {

@@ -233,7 +233,11 @@ export const runAutoMigration = async (
                 if (result !== true)
                     if (Object.prototype.hasOwnProperty.call(
                         result, 'forbidden'
-                    ))
+                    )) {
+                        /*
+                            NOTE: The database would reject the document
+                            anyway, so it is left untouched.
+                        */
                         void log.warn(
                             `Document "` +
                             mayStripRepresentation(
@@ -246,7 +250,9 @@ export const runAutoMigration = async (
                             `" doesn't satisfy its schema (and can not be`,
                             `migrated automatically): ${represent(result)}`
                         )
-                    else
+
+                        continue
+                    } else
                         throw result
                 try {
                     await couchdb.connection.put(newDocument)
