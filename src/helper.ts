@@ -39,6 +39,7 @@ import type {
     ModelConfiguration,
     Models,
     NormalizedAttachmentRoles,
+    NormalizedModelRoles,
     NormalizedRoles,
     PartialFullDocument,
     PropertyDefinition,
@@ -724,54 +725,104 @@ export const determineModelRolesMapping = (
     const modelRolesMapping: ModelRolesMapping = {}
     const models: Models = applyModelsInheritance(modelConfiguration)
 
-    for (const [modelName, model] of Object.entries(models))
-        if (model[rolePropertyName]) {
-            modelRolesMapping[modelName] = {
+    for (const [modelName, model] of Object.entries(models)) {
+        const propertyTypes: Mapping<Array<string>> = {}
+        const modelRoles: NormalizedModelRoles = model[rolePropertyName] ?
+            {
                 properties: {},
+                propertyTypes,
 
                 ...normalizeRoles(model[rolePropertyName])
+            } :
+            /*
+                NOTE: Models without own roles inherit the roles of their
+                parent but nested models may specify own roles.
+            */
+            {
+                inheritRoles: true,
+                properties: {},
+                propertyTypes,
+                read: [],
+                write: []
             }
 
-            for (const [name, property] of Object.entries(model))
-                if (isObject(property))
-                    if (name === attachmentsPropertyName) {
-                        modelRolesMapping[modelName].attachments = {}
-                        for (const [
-                            fileDescription, fileDefinition
-                        ] of Object.entries(property) as Array<
-                            [string, FileDefinition]
-                        >)
-                            if (fileDefinition.roles) {
-                                const roles: NormalizedAttachmentRoles =
-                                    normalizeRoles(fileDefinition.roles)
-                                /*
-                                    NOTE: Roles have to be assigned to
-                                    concrete file names which do not have to
-                                    match the attachment types name. Patterns
-                                    are serialized to be usable in the
-                                    database.
-                                */
-                                const {fileName} = fileDefinition
-                                if (fileName?.value)
-                                    roles.fileName = fileName.value
-                                else if (fileName?.pattern)
-                                    roles.fileNamePatterns =
-                                        ([] as Array<RegExp | string>)
-                                            .concat(fileName.pattern)
-                                            .map((pattern): string =>
-                                                typeof pattern === 'string' ?
-                                                    pattern :
-                                                    pattern.source
-                                            )
+        for (const [name, property] of Object.entries(model))
+            if (isObject(property))
+                if (name === attachmentsPropertyName) {
+                    modelRoles.attachments = {}
+                    for (const [
+                        fileDescription, fileDefinition
+                    ] of Object.entries(property) as Array<
+                        [string, FileDefinition]
+                    >)
+                        if (fileDefinition.roles) {
+                            const roles: NormalizedAttachmentRoles =
+                                normalizeRoles(fileDefinition.roles)
+                            /*
+                                NOTE: Roles have to be assigned to
+                                concrete file names which do not have to
+                                match the attachment types name. Patterns
+                                are serialized to be usable in the
+                                database.
+                            */
+                            const {fileName} = fileDefinition
+                            if (fileName?.value)
+                                roles.fileName = fileName.value
+                            else if (fileName?.pattern)
+                                roles.fileNamePatterns =
+                                    ([] as Array<RegExp | string>)
+                                        .concat(fileName.pattern)
+                                        .map((pattern): string =>
+                                            typeof pattern === 'string' ?
+                                                pattern :
+                                                pattern.source
+                                        )
 
-                                modelRolesMapping[modelName].attachments[
-                                    fileDescription
-                                ] = roles
-                            }
-                    } else if (property.roles)
-                        modelRolesMapping[modelName].properties[name] =
+                            modelRoles.attachments[
+                                fileDescription
+                            ] = roles
+                        }
+                } else {
+                    if (property.roles)
+                        modelRoles.properties[name] =
                             normalizeRoles(property.roles)
-        }
+
+                    /*
+                        NOTE: Nested documents have to be authorized
+                        against their specified model types since a
+                        client given type could be omitted or changed to
+                        a model with less restrictive roles.
+                    */
+                    const types = new Set<string>()
+                    for (const type of ([] as Array<unknown>)
+                        .concat(property.type ?? [])
+                        .flat()
+                    )
+                        if (typeof type === 'string') {
+                            const typeName = type.endsWith('[]') ?
+                                type.substring(0, type.length - 2) :
+                                type
+                            if (Object.prototype.hasOwnProperty.call(
+                                models, typeName
+                            ))
+                                types.add(typeName)
+                        }
+                    if (types.size)
+                        propertyTypes[name] = Array.from(types)
+                }
+
+        const hasNestedModels = Object.keys(propertyTypes).length > 0
+        if (!hasNestedModels)
+            delete modelRoles.propertyTypes
+        if (
+            model[rolePropertyName] ||
+            hasNestedModels ||
+            Object.keys(modelRoles.properties).length > 0 ||
+            modelRoles.attachments &&
+            Object.keys(modelRoles.attachments).length > 0
+        )
+            modelRolesMapping[modelName] = modelRoles
+    }
 
     return modelRolesMapping
 }

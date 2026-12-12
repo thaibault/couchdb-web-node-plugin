@@ -684,6 +684,49 @@ describe('helper', (): void => {
 
         ...[
             [{}, {property: {}}],
+            /*
+                Specified nested model types are recorded and models without
+                own roles inherit the roles of their parent.
+            */
+            [
+                {
+                    Nested: {
+                        inheritRoles: true,
+                        properties: {a: {read: ['b'], write: ['b']}},
+                        read: [],
+                        write: []
+                    },
+                    Plain: {
+                        inheritRoles: true,
+                        properties: {},
+                        propertyTypes: {nested: ['Nested']},
+                        read: [],
+                        write: []
+                    },
+                    Test: {
+                        properties: {},
+                        propertyTypes: {
+                            items: ['Nested'], plain: ['Plain']
+                        },
+                        read: ['a'],
+                        write: ['a']
+                    }
+                },
+                {
+                    property: {name: {special: {role: 'roles'}}},
+                    entities: {
+                        Nested: {a: {roles: ['b']}},
+                        Other: {b: {type: 'string'}},
+                        Plain: {nested: {type: 'Nested'}},
+                        Test: {
+                            items: {type: ['Nested[]', 'string']},
+                            plain: {type: 'Plain'},
+                            roles: ['a'],
+                            text: {type: 'string'}
+                        }
+                    }
+                }
+            ],
             [
                 {},
                 {

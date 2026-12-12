@@ -116,6 +116,101 @@ describe('databaseHelper', () => {
                     write: ['users']
                 }
             }
+        ],
+        /*
+            Nested documents are authorized against their specified model type
+            even if the client omits the type.
+        */
+        [
+            {...baseDocument, [typeName]: 'Test', subTest: {a: 2}},
+            null,
+            {roles: ['users']},
+            {},
+            {
+                Test: {
+                    properties: {},
+                    propertyTypes: {subTest: ['SubTest']},
+                    read: [],
+                    write: ['users']
+                },
+                SubTest: {
+                    properties: {a: {read: ['users'], write: []}},
+                    read: [],
+                    write: ['users']
+                }
+            }
+        ],
+        // A client given type not matching the specified one is ignored.
+        [
+            {
+                ...baseDocument,
+                [typeName]: 'Test',
+                subTest: {[typeName]: 'Loose', a: 2}
+            },
+            null,
+            {roles: ['users']},
+            {},
+            {
+                Loose: {properties: {}, read: [], write: ['users']},
+                Test: {
+                    properties: {},
+                    propertyTypes: {subTest: ['SubTest']},
+                    read: [],
+                    write: ['users']
+                },
+                SubTest: {
+                    properties: {a: {read: ['users'], write: []}},
+                    read: [],
+                    write: ['users']
+                }
+            }
+        ],
+        // Nested documents in arrays are authorized as well.
+        [
+            {...baseDocument, [typeName]: 'Test', subTests: [{a: 2}]},
+            null,
+            {roles: ['users']},
+            {},
+            {
+                Test: {
+                    properties: {},
+                    propertyTypes: {subTests: ['SubTest']},
+                    read: [],
+                    write: ['users']
+                },
+                SubTest: {
+                    properties: {a: {read: ['users'], write: []}},
+                    read: [],
+                    write: ['users']
+                }
+            }
+        ],
+        // Models without own roles do not stop authorizing nested models.
+        [
+            {...baseDocument, [typeName]: 'Test', sub: {deep: {a: 2}}},
+            null,
+            {roles: ['users']},
+            {},
+            {
+                Deep: {
+                    properties: {a: {read: [], write: []}},
+                    read: [],
+                    write: ['users']
+                },
+                Middle: {
+                    inheritRoles: true,
+                    properties: {},
+                    propertyTypes: {deep: ['Deep']},
+                    read: [],
+                    write: []
+                },
+                Test: {
+                    properties: {},
+                    propertyTypes: {sub: ['Middle']},
+                    read: [],
+                    write: ['users']
+                }
+            }
         ]
     )
     testEachAgainstSameExpectation<typeof authorize>(
@@ -244,6 +339,48 @@ describe('databaseHelper', () => {
                 },
                 SubSubTest: {
                     properties: {a: {read: [], write: ['users']}},
+                    read: [],
+                    write: ['users']
+                }
+            }
+        ],
+        // Nested documents without a given type use their specified type.
+        [
+            {...baseDocument, [typeName]: 'Test', subTests: [{a: 2}]},
+            null,
+            {roles: ['users']},
+            {},
+            {
+                Test: {
+                    properties: {},
+                    propertyTypes: {subTests: ['SubTest']},
+                    read: [],
+                    write: ['users']
+                },
+                SubTest: {
+                    properties: {a: {read: [], write: ['users']}},
+                    read: [],
+                    write: ['users']
+                }
+            }
+        ],
+        // Models without own roles inherit the roles of their parent.
+        [
+            {...baseDocument, [typeName]: 'Test', sub: {b: 2}},
+            null,
+            {roles: ['users']},
+            {},
+            {
+                Middle: {
+                    inheritRoles: true,
+                    properties: {},
+                    propertyTypes: {deep: ['Deep']},
+                    read: [],
+                    write: []
+                },
+                Test: {
+                    properties: {},
+                    propertyTypes: {sub: ['Middle']},
                     read: [],
                     write: ['users']
                 }

@@ -154,7 +154,11 @@ export const authorize = (
             for (const roles of Object.values(modelRoles.properties))
                 extendWithBasicRoles(roles)
 
-            relevantModelRoles = modelRoles[operationType]
+            relevantModelRoles = modelRoles.inheritRoles ?
+                parentRoles.length ?
+                    parentRoles :
+                    baseRoles[operationType] :
+                modelRoles[operationType]
         } else if (parentRoles.length)
             relevantModelRoles = parentRoles
         // endregion
@@ -244,32 +248,92 @@ export const authorize = (
                         break
                 }
             } else if (checkProperty(name, modelRoles.properties)) {
-                if (
-                    value !== null &&
-                    typeof value === 'object' &&
+                const propertyRoles =
                     Object.prototype.hasOwnProperty.call(
-                        value, typePropertyName
+                        modelRoles.properties, name
+                    ) ?
+                        modelRoles.properties[name][operationType] :
+                        relevantModelRoles
+                /*
+                    Model types specified for this property or "null" if
+                    there is no specification for it.
+                */
+                const specifiedTypes: Array<string> | null =
+                    modelRoles.propertyTypes &&
+                    Object.prototype.hasOwnProperty.call(
+                        modelRoles.propertyTypes, name
+                    ) ?
+                        modelRoles.propertyTypes[name] :
+                        null
+                const oldValue: unknown =
+                    oldDocument && Object.prototype.hasOwnProperty.call(
+                        oldDocument, name
+                    ) ?
+                        oldDocument[name] :
+                        null
+                const isArray = Array.isArray(value)
+
+                for (const [index, nestedValue] of (
+                    isArray ? value as Array<unknown> : [value]
+                ).entries()) {
+                    if (
+                        nestedValue === null ||
+                        typeof nestedValue !== 'object' ||
+                        Array.isArray(nestedValue)
                     )
-                )
-                    authorize(
-                        value as Partial<Document>,
-                        (
-                            oldDocument &&
-                            oldDocument[name] as null | Partial<Document> ||
-                            null
-                        ),
-                        userContext,
-                        securitySettings,
-                        modelRolesMapping,
-                        read,
-                        specialNames,
-                        localContextPath,
-                        Object.prototype.hasOwnProperty.call(
-                            modelRoles.properties, name
-                        ) ?
-                            modelRoles.properties[name][operationType] :
-                            relevantModelRoles
-                    )
+                        continue
+
+                    const nestedDocument = nestedValue as Partial<Document>
+                    const givenType: unknown =
+                        nestedDocument[typePropertyName]
+                    /*
+                        NOTE: Specified model types take precedence over a
+                        client given type: A given type is only respected if
+                        it is one of the specified ones. Otherwise all
+                        specified types have to authorize the nested value.
+                    */
+                    let types: Array<string>
+                    if (specifiedTypes)
+                        types =
+                            typeof givenType === 'string' &&
+                            specifiedTypes.includes(givenType) ?
+                                [givenType] :
+                                specifiedTypes
+                    else
+                        types = typeof givenType === 'string' ?
+                            [givenType] :
+                            []
+
+                    const oldNestedValue = (
+                        isArray ?
+                            Array.isArray(oldValue) ?
+                                oldValue[index] as unknown :
+                                null :
+                            oldValue
+                    ) as null | Partial<Document>
+
+                    for (const type of types)
+                        authorize(
+                            {...nestedDocument, [typePropertyName]: type},
+                            (
+                                oldNestedValue !== null &&
+                                typeof oldNestedValue === 'object' &&
+                                !Array.isArray(oldNestedValue)
+                            ) ?
+                                oldNestedValue :
+                                null,
+                            userContext,
+                            securitySettings,
+                            modelRolesMapping,
+                            read,
+                            specialNames,
+                            isArray ?
+                                localContextPath.concat(String(index)) :
+                                localContextPath,
+                            propertyRoles
+                        )
+                }
+
                 authorized = true
             }
 

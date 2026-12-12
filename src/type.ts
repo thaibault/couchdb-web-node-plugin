@@ -175,7 +175,15 @@ export interface NormalizedAttachmentRoles extends NormalizedRoles {
 */
 export interface NormalizedModelRoles extends NormalizedRoles {
     attachments?: Mapping<NormalizedAttachmentRoles>
+    // Indicates that the model has no own roles and inherits its parents ones.
+    inheritRoles?: boolean
     properties: Mapping<NormalizedRoles>
+    /*
+        Maps properties holding nested documents to the model names their
+        values have to be of. Nested documents are authorized against these
+        model types instead of a client given type.
+    */
+    propertyTypes?: Mapping<Array<string>>
 }
 /*
     Maps an artifact (usually type or property) to corresponding operations
