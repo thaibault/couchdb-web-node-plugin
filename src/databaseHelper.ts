@@ -345,8 +345,22 @@ export const validateDocumentUpdate = <
         if (Object.prototype.hasOwnProperty.call(
             localNewDocument, specialNames.updateStrategy
         )) {
-            documentUpdateStrategy = updateStrategy =
+            const requestedUpdateStrategy =
                 localNewDocument[specialNames.updateStrategy] as UpdateStrategy
+            /*
+                NOTE: The "migrate" strategy bypasses immutability checks and
+                user tracking hooks so only administrators (e.g. the
+                automatic migration process) are allowed to request it.
+            */
+            if (
+                requestedUpdateStrategy === 'migrate' &&
+                !(userContext.roles ?? []).includes('_admin')
+            )
+                throwError(
+                    'Unauthorized: Update strategy "migrate" is reserved ' +
+                    `for administrators${pathDescription}.`
+                )
+            documentUpdateStrategy = updateStrategy = requestedUpdateStrategy
             delete localNewDocument[specialNames.updateStrategy]
         }
         if (Object.prototype.hasOwnProperty.call(

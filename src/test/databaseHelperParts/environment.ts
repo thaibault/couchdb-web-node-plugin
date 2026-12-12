@@ -53,13 +53,16 @@ export const {
 export const baseDocument: Document =
     {[idName]: '', [revisionName]: '', [typeName]: 'base'}
 
+export const ADMIN_USER_CONTEXT = {roles: ['_admin']}
+
 export const UPDATE_STRATEGIES = ['fillUp', 'incremental', 'replace'] as const
 
 export type NormalizedForbiddenTest =
     [
         [
             FirstParameter<typeof validateDocumentUpdate>,
-            SecondParameter<typeof validateDocumentUpdate>?
+            SecondParameter<typeof validateDocumentUpdate>?,
+            Parameters<typeof validateDocumentUpdate>[2]?
         ],
         RecursivePartial<ModelConfiguration<{
             a: unknown
@@ -72,7 +75,8 @@ export type ForbiddenTest =
     [
         [
             FirstParameter<typeof validateDocumentUpdate>,
-            SecondParameter<typeof validateDocumentUpdate>?
+            SecondParameter<typeof validateDocumentUpdate>?,
+            Parameters<typeof validateDocumentUpdate>[2]?
         ],
         string
     ]

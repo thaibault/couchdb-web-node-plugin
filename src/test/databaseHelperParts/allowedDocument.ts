@@ -19,6 +19,7 @@ import type {Model} from '../../type'
 import {describe, test} from '@jest/globals'
 
 import {
+    ADMIN_USER_CONTEXT,
     UPDATE_STRATEGIES,
     attachmentName,
     configuration,
@@ -94,16 +95,41 @@ describe('databaseHelper', () => {
                 properties.
             */
             [
-                [{
-                    a: 2,
-                    [typeName]: 'Test',
-                    [specialNames.updateStrategy]: 'migrate'
-                }],
+                [
+                    {
+                        a: 2,
+                        [typeName]: 'Test',
+                        [specialNames.updateStrategy]: 'migrate'
+                    },
+                    null,
+                    ADMIN_USER_CONTEXT
+                ],
                 {entities: {Test: {}}},
                 {
                     fillUp: {[typeName]: 'Test'},
                     incremental: {[typeName]: 'Test'},
                     replace: {[typeName]: 'Test'}
+                }
+            ],
+            /*
+                Administrators (e.g. automatic migrations) are allowed to
+                change immutable properties via the "migrate" strategy.
+            */
+            [
+                [
+                    {
+                        [typeName]: 'Test',
+                        [specialNames.updateStrategy]: 'migrate',
+                        a: '2'
+                    },
+                    {[typeName]: 'Test', a: '1'},
+                    ADMIN_USER_CONTEXT
+                ],
+                {entities: {Test: {a: {mutable: false}}}},
+                {
+                    fillUp: {[typeName]: 'Test', a: '2'},
+                    incremental: {[typeName]: 'Test', a: '2'},
+                    replace: {[typeName]: 'Test', a: '2'}
                 }
             ],
             /*

@@ -18,6 +18,7 @@ import {describe, test} from '@jest/globals'
 
 import type {ForbiddenTest} from './environment'
 import {
+    ADMIN_USER_CONTEXT,
     UPDATE_STRATEGIES,
     attachmentName,
     createValidationTesters,
@@ -87,6 +88,65 @@ describe('databaseHelper', () => {
             forbiddenTester
         )
         /// endregion
+        /// region update strategy authorization
+        test.each([
+            // Only administrators are allowed to request "migrate" strategy.
+            [
+                [{
+                    [typeName]: 'Test',
+                    [specialNames.updateStrategy]: 'migrate'
+                }],
+                {entities: {Test: {a: {nullable: true}}}},
+                'Unauthorized'
+            ],
+            [
+                [
+                    {
+                        [typeName]: 'Test',
+                        [specialNames.updateStrategy]: 'migrate'
+                    },
+                    null,
+                    {name: 'user', roles: ['member']}
+                ],
+                {entities: {Test: {a: {nullable: true}}}},
+                'Unauthorized'
+            ],
+            // Non administrators can not change immutable properties this way.
+            [
+                [
+                    {
+                        [typeName]: 'Test',
+                        [specialNames.updateStrategy]: 'migrate',
+                        a: '2'
+                    },
+                    {[typeName]: 'Test', a: '1'},
+                    {name: 'user', roles: ['member']}
+                ],
+                {entities: {Test: {a: {mutable: false}}}},
+                'Unauthorized'
+            ],
+            // Nested documents can not request the "migrate" strategy either.
+            [
+                [{
+                    [typeName]: 'Test',
+                    a: {
+                        [typeName]: 'Nested',
+                        [specialNames.updateStrategy]: 'migrate',
+                        b: 'b'
+                    }
+                }],
+                {entities: {
+                    Nested: {b: {}},
+                    Test: {a: {type: 'Nested'}}
+                }},
+                ['NestedType', 'Unauthorized']
+            ]
+        ] as Array<ForbiddenTest>)(
+            '%#. forbidden update strategy validateDocumentUpdate ' +
+            `(with update strategy "${updateStrategy}")`,
+            forbiddenTester
+        )
+        /// endregion
         /// region changes
         test.each([
             /*
@@ -105,7 +165,8 @@ describe('databaseHelper', () => {
                         [typeName]: 'Test',
                         [specialNames.updateStrategy]: 'migrate'
                     },
-                    {[typeName]: 'Test'}
+                    {[typeName]: 'Test'},
+                    ADMIN_USER_CONTEXT
                 ],
                 {entities: {Test: {a: {}}}},
                 'NoChange'
@@ -121,7 +182,8 @@ describe('databaseHelper', () => {
                         [specialNames.updateStrategy]: 'migrate',
                         a: ''
                     },
-                    {[typeName]: 'Test', a: ''}
+                    {[typeName]: 'Test', a: ''},
+                    ADMIN_USER_CONTEXT
                 ],
                 {entities: {Test: {a: {emptyEqualsNull: false}}}},
                 'NoChange'
@@ -133,7 +195,8 @@ describe('databaseHelper', () => {
                         [specialNames.updateStrategy]: 'migrate',
                         a: ''
                     },
-                    {[typeName]: 'Test'}
+                    {[typeName]: 'Test'},
+                    ADMIN_USER_CONTEXT
                 ],
                 {entities: {Test: {a: {}}}},
                 'NoChange'
@@ -144,7 +207,8 @@ describe('databaseHelper', () => {
                         [specialNames.updateStrategy]: 'migrate',
                         [typeName]: 'Test'
                     },
-                    {[typeName]: 'Test'}
+                    {[typeName]: 'Test'},
+                    ADMIN_USER_CONTEXT
                 ],
                 {entities: {Test: {[attachmentName]: {a: {}}}}},
                 'NoChange'
